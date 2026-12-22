@@ -1,5 +1,6 @@
 RepoDoctor checks a public GitHub project on your own computer and fixes the
-easy problems. It needs Windows 11, an internet connection and about 500 MB.
+easy problems. It needs Windows 11, an internet connection and about 500 MB,
+or 760 MB with the virus scanner that you can add.
 
 
 INSTALL
@@ -8,7 +9,10 @@ INSTALL
 2. In the new folder, double-click "Install RepoDoctor".
    Windows may warn you, because this file is not signed. Go on only if you
    got the ZIP file directly from a person you trust.
-3. Type y and press Enter. It takes a few minutes.
+3. Type y and press Enter.
+4. Choose if you also want ClamAV, a free virus scanner. Without it, everything
+   else works, and the report says that known viruses were not looked for.
+   Then it takes a few minutes. To add ClamAV later, start this again.
 
 
 USE
@@ -28,3 +32,6 @@ REMOVE
 3. Delete the RepoDoctor icon on the desktop and in the Start menu.
 4. Your reports are in the folder .repodoctor in your user folder. Delete it
    too if you do not need them.
+
+To remove only the virus scanner, close RepoDoctor and delete the folder clamav
+and the file clamav.ok. They are in RepoDoctor\programs.

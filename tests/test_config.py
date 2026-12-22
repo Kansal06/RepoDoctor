@@ -2,6 +2,7 @@
 
 import dataclasses
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -114,6 +115,28 @@ def test_a_second_click_on_the_icon_only_opens_the_page(tmp_path, monkeypatch, c
         assert main.main() == 0 and opened == ["http://127.0.0.1:8765"]
         monkeypatch.setattr(main.sys, "argv", ["repodoctor"])
         assert main.main() == 1 and len(opened) == 1 and "already running" in capsys.readouterr().err
+
+
+def test_only_the_clamav_from_the_installer_is_updated(tmp_path, monkeypatch, capsys):
+    calls, code = [], 0
+    monkeypatch.setattr(main, "CLAMAV", tmp_path / "clamav")
+    monkeypatch.setattr(main.process, "run", lambda argv, **_: calls.append(argv) or SimpleNamespace(exit_code=code))
+    (tmp_path / "clamav").mkdir()
+    for name in ("freshclam.exe", "clamscan.exe"):
+        (tmp_path / "clamav" / name).touch()
+    main._update_signatures()  # not completely unpacked
+    assert not calls and main.find_tools().clamscan != tmp_path / "clamav" / "clamscan.exe"
+    (tmp_path / "clamav.ok").touch()
+    main._update_signatures()
+    assert len(calls) == 1 and f"--datadir={tmp_path / 'clamav' / 'database'}" in calls[0]
+    assert "could not" not in capsys.readouterr().out
+    code = None  # it took too long
+    main._update_signatures()
+    assert "could not be updated" in capsys.readouterr().out
+    monkeypatch.setattr(main.process, "run", lambda *_, **__: open(tmp_path / "missing"))
+    main._update_signatures()
+    assert "could not be updated" in capsys.readouterr().out
+    assert main.find_tools().clamscan == tmp_path / "clamav" / "clamscan.exe"
 
 
 def test_clamav_is_found_where_it_was_unpacked(tmp_path, monkeypatch):

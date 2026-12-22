@@ -8,6 +8,7 @@ import os
 import shutil
 import socket
 import sys
+import tempfile
 import webbrowser
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -15,7 +16,7 @@ from pathlib import Path
 import uvicorn
 
 from . import app as web
-from . import config
+from . import config, process
 from .checks import ALL
 from .db import Database
 from .intake import GitHub
@@ -23,6 +24,7 @@ from .models import Tools
 from .worker import Worker
 
 ROOT = Path(__file__).resolve().parents[1]
+CLAMAV = ROOT / "programs" / "clamav"  # only if the user chose it in the installer
 
 
 def find_tools() -> Tools:
@@ -41,7 +43,7 @@ def find_tools() -> Tools:
     ruff = here.with_name("ruff.exe")
     # ClamAV for Windows has no installer that sets PATH.
     clamav = [Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "ClamAV", Path.home() / "clamav"]
-    clamscan = find("clamscan") or next((p for f in clamav if (p := f / "clamscan.exe").exists()), None)
+    clamscan = _our_clamav("clamscan.exe") or find("clamscan") or next((p for f in clamav if (p := f / "clamscan.exe").exists()), None)
     node = find("node")
     return Tools(python=here, git=find("git"), node=node, ruff=ruff if ruff.exists() else find("ruff"),
                  gitleaks=find("gitleaks"), osv=find("osv-scanner"), clamscan=clamscan,
@@ -56,6 +58,32 @@ def _npm(node: Path) -> Path | None:
     except (OSError, ValueError):
         return None
     return home / "bin" / "npm-cli.js" if all(f"allow-{x}" in known for x in ("git", "remote", "file", "directory")) else None
+
+
+def _our_clamav(name: str) -> Path | None:
+    """A program of the ClamAV that the installer added. It writes the .ok file when everything is unpacked."""
+    path = CLAMAV / name
+    return path if path.exists() and CLAMAV.with_name("clamav.ok").exists() else None
+
+
+def _update_signatures() -> None:
+    """Only for the ClamAV from the installer. Another one belongs to the user, who keeps it up to date."""
+    freshclam = _our_clamav("freshclam.exe")
+    if not freshclam:
+        return
+    print("Updating the list of known viruses. This can take a minute.", flush=True)
+    try:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            tmp = Path(folder)
+            updated = process.run(
+                [freshclam, f"--config-file={ROOT / 'tools' / 'freshclam.conf'}", f"--datadir={CLAMAV / 'database'}"],
+                cwd=tmp, env=process.clean_env(tmp / "home"), out_dir=tmp / "out", name="freshclam",
+                cancel=process.Cancel().within(300),
+            ).exit_code == 0
+    except OSError:
+        updated = False
+    if not updated:
+        print("The list could not be updated now. RepoDoctor tries again the next time you open it.")
 
 
 def main() -> int:
@@ -90,6 +118,7 @@ def main() -> int:
     logging.getLogger("repodoctor").addHandler(handler)
     logging.getLogger("repodoctor").setLevel(logging.INFO)
 
+    _update_signatures()  # before a scan can read them
     tools = find_tools()
     db = Database(data / "repodoctor.sqlite3")
     worker = Worker(db, data / "w", tools, GitHub(), [check(tools) for check in ALL])

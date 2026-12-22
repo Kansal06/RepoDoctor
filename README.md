@@ -10,7 +10,7 @@ Build a ZIP file for people who only want to use RepoDoctor. Commit first, then 
 .venv\Scripts\python.exe installer\build.py
 ```
 
-It writes `release\RepoDoctor-<version>.zip`, which holds the app and no reports or settings of yours. The other person unpacks it and double-clicks **Install RepoDoctor**. They need Windows 11 and an internet connection, but no administrator rights and none of the programs below. The installer downloads the tested versions of Python, Git, Node.js, Gitleaks, OSV-Scanner and uv from their makers, compares each file with its published checksum, and puts everything into `%LOCALAPPDATA%\Programs\RepoDoctor`. It does not install ClamAV. A newer ZIP updates the app and keeps the reports. How to remove it is in `Read me first.txt` in the ZIP.
+It writes `release\RepoDoctor-<version>.zip`, which holds the app and no reports or settings of yours. The other person unpacks it and double-clicks **Install RepoDoctor**. They need Windows 11 and an internet connection, but no administrator rights and none of the programs below. The installer downloads the tested versions of Python, Git, Node.js, Gitleaks, OSV-Scanner and uv from their makers, compares each file with its published checksum, and puts everything into `%LOCALAPPDATA%\Programs\RepoDoctor`. It asks whether to add ClamAV too, and RepoDoctor then updates its signatures at each start. A newer ZIP updates the app and keeps the reports. How to remove it is in `Read me first.txt` in the ZIP.
 
 The files are not signed, so Windows can show a warning.
 
@@ -111,7 +111,7 @@ ClamAV is free and open source. Without it, everything else works, and the repor
    mkdir "$env:USERPROFILE\clamav\database"
    ```
 
-5. Download the signatures. Repeat this step every week or two. RepoDoctor never updates them, and it reports a gap when they are older than 14 days.
+5. Download the signatures. Repeat this step every week or two. RepoDoctor updates only a ClamAV that its installer added. It reports a gap when the signatures are older than 14 days.
 
    ```powershell
    & "$env:USERPROFILE\clamav\freshclam.exe" --config-file="$env:USERPROFILE\clamav\freshclam.conf"
@@ -239,6 +239,7 @@ RepoDoctor does not run your project, so it cannot know whether everything still
 - **GitHub** receives the repository address and the branch, if you gave one, to download the commit. It also receives one request for the repository's description, visibility, license and archived flag. RepoDoctor does not send your GitHub sign-in.
 - **osv.dev** receives the names and versions of the packages in the lockfiles and requirements files.
 - **registry.npmjs.org** and **pypi.org** receive the names of packages, but only when you use the Fix button.
+- **database.clamav.net** is asked for new signatures at each start, but only if the installer added ClamAV. It receives nothing about your scans.
 
 ClamAV and the YARA rules work on this computer. Files are never uploaded. RepoDoctor sends nothing else. The setup commands download packages from their own sources. A link in a report opens another website only when you select it.
 

@@ -229,6 +229,12 @@ def test_probe(exe):
     version, code, reason = ask("ClamAV 1.5.5")
     assert (version, code) == (None, "no_signatures") and "freshclam" in reason
     assert ask("hello")[:2] == ask(fresh[0], 2)[:2] == (None, "not_working")
+    (exe.parent / "database").mkdir()
+    for part in ("daily.cld", "main.cvd"):  # the download of the third one was interrupted
+        (exe.parent / "database" / part).touch()
+    assert ask(fresh[0])[:2] == ("1.5.5, signatures incomplete", "incomplete_signatures")
+    (exe.parent / "database" / "bytecode.cvd").touch()
+    assert ask(fresh[0]) == (fresh[1], None, None)
 
 
 @pytest.mark.parametrize(("signature", "rule", "strong"), [

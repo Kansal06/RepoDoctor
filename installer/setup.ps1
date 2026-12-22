@@ -3,6 +3,7 @@
 param(
     [string]$To = (Join-Path $env:LOCALAPPDATA 'Programs\RepoDoctor'),
     [string[]]$ShortcutsIn = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs')),
+    [switch]$VirusScanner,
     [switch]$Quiet  # no question and no start, for a test
 )
 $ErrorActionPreference = 'Stop'
@@ -22,6 +23,9 @@ $programs = @(
     @{ Name = 'uv 0.14.0'; Folder = 'uv'; Exe = 'uv.exe'; MB = 15; Sha256 = '4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f'
        Url = 'https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip' }
 )
+# Only if the user wants it. The .lib and .pdb files are large and only for people who build programs with ClamAV.
+$clam = @{ Name = 'ClamAV 1.5.5'; Folder = 'clamav'; Exe = 'clamscan.exe'; MB = 226; Strip = 1; Skip = '--exclude', '*.lib', '--exclude', '*.pdb'; Sha256 = '90169f5e551010bfbd0208b50d9b2fa8988ef396cccbd46b0cc8cae03e22a4a4'
+    Url = 'https://github.com/Cisco-Talos/clamav/releases/download/clamav-1.5.5/clamav-1.5.5.win.x64.zip' }
 
 function Stop-Setup([string]$Why) {
     Write-Host "`n  $Why`n" -ForegroundColor Yellow
@@ -39,19 +43,22 @@ function Get-Program($Program) {
     $exe = Join-Path $Program.Folder $Program.Exe  # a virus scanner can remove it later
     if ((Test-Path $exe) -and (Test-Path $mark) -and (Get-Content $mark) -eq $wanted) { return }
     Write-Host "    $($Program.Name), $($Program.MB) MB"
-    & "$env:SystemRoot\System32\curl.exe" --fail --location --proto '=https' --proto-redir '=https' --retry 3 --progress-bar --output download.tmp $Program.Url
+    & "$env:SystemRoot\System32\curl.exe" --fail --location --proto '=https' --proto-redir '=https' --retry 3 --retry-all-errors --progress-bar --output download.tmp $Program.Url
     if ($LASTEXITCODE) { Stop-Setup "$($Program.Name) could not be downloaded. Check your internet connection and start this again." }
     $kind = if ($Program.Sha512) { 'SHA512' } else { 'SHA256' }
     if ((Get-FileHash download.tmp -Algorithm $kind).Hash -ne $wanted) {
         Remove-Item download.tmp
         Stop-Setup "The file for $($Program.Name) is not the one that was tested, so it was deleted and not used."
     }
-    if (Test-Path $Program.Folder) { Remove-Item $Program.Folder -Recurse -Force }
+    foreach ($old in $mark, $Program.Folder) {  # the mark first: this can be interrupted
+        if (Test-Path $old) { Remove-Item $old -Recurse -Force }
+    }
     New-Item $Program.Folder -ItemType Directory | Out-Null
     if ($Program.Plain) {
         Move-Item download.tmp $exe
     } else {
-        & "$env:SystemRoot\System32\tar.exe" -xf download.tmp -C $Program.Folder --strip-components ([int]$Program.Strip)
+        $skip = @($Program.Skip | Where-Object { $_ })
+        & "$env:SystemRoot\System32\tar.exe" -xf download.tmp @skip -C $Program.Folder --strip-components ([int]$Program.Strip)
         if ($LASTEXITCODE) { Stop-Setup "$($Program.Name) could not be unpacked. Is the disk full?" }
         Remove-Item download.tmp
     }
@@ -67,6 +74,12 @@ if (-not $Quiet) {
     Write-Host "  $To"
     Write-Host "  It also makes an icon on your desktop and in the Start menu. Nothing else is changed."
     if ((Read-Host "`n  Type y and press Enter to start") -ne 'y') { Stop-Setup 'Nothing was installed.' }
+    if (-not (Test-Path -LiteralPath "$To\programs\clamav.ok")) {
+        Write-Host "`n  Do you also want ClamAV, a free virus scanner? It looks for known viruses in a project."
+        Write-Host '  It downloads 340 MB more and needs 260 MB more in the folder and 1.3 GB of free memory.'
+        Write-Host '  Each check of a project then takes about 20 seconds longer.'
+        $VirusScanner = (Read-Host "`n  Type y and press Enter to add it. Press only Enter to leave it out") -eq 'y'
+    }
 }
 
 # Never touch a folder that belongs to something else.
@@ -91,6 +104,16 @@ Write-Step '2 of 3  Getting the programs it needs'
 New-Item "$To\programs" -ItemType Directory -Force | Out-Null
 Set-Location -LiteralPath "$To\programs"
 foreach ($program in $programs) { Get-Program $program }
+if ($VirusScanner -or (Test-Path clamav.ok)) {  # an update keeps it
+    if ((Test-Path clamav.ok) -and -not (Test-Path clamav\freshclam.exe)) { Remove-Item clamav.ok }
+    Get-Program $clam
+    New-Item clamav\database -ItemType Directory -Force | Out-Null
+    Write-Host '    The list of known viruses, 113 MB'
+    & .\clamav\freshclam.exe --quiet "--config-file=$To\tools\freshclam.conf" "--datadir=$To\programs\clamav\database" | Out-Null  # errors go to another place and stay visible
+    if ($LASTEXITCODE) { Write-Host '    The list could not be downloaded now. RepoDoctor tries again each time you open it.' -ForegroundColor Yellow }
+} elseif (Test-Path clamav) {  # left over from an interrupted installation
+    Remove-Item clamav -Recurse -Force
+}
 
 Write-Step '3 of 3  Getting its packages. This takes a minute or two.'
 Set-Location -LiteralPath $To
@@ -107,7 +130,7 @@ if ($LASTEXITCODE) { Stop-Setup 'The JavaScript packages could not be installed.
 
 # RepoDoctor itself must find every program, and in this folder.
 Set-Location -LiteralPath $To
-& "$To\.venv\Scripts\python.exe" -c "from pathlib import Path; from repodoctor.__main__ import find_tools; here = Path.cwd().resolve(); raise SystemExit(any(v is None or not v.resolve().is_relative_to(here) for k, v in vars(find_tools()).items() if k != 'clamscan'))"
+& "$To\.venv\Scripts\python.exe" -c "from pathlib import Path; from repodoctor.__main__ import find_tools; here = Path.cwd().resolve(); raise SystemExit(any(v is None or not v.resolve().is_relative_to(here) for k, v in vars(find_tools()).items() if k != 'clamscan' or Path('programs/clamav.ok').exists()))"
 if ($LASTEXITCODE) { Stop-Setup 'Something is missing. Your virus scanner may have removed a file. Start this again.' }
 
 foreach ($place in $ShortcutsIn) {

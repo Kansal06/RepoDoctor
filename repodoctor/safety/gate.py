@@ -75,7 +75,7 @@ def run(git: intake.Git, sha: str, folder: Path, tools: Tools, cancel: process.C
     elif seen.names and not seen.stopped:
         ended = clamav.scan(tools.clamscan, export, seen.names, scratch=scratch / "clamav",
                             env=process.clean_env(scratch / "home"), cancel=cancel, log=seen.log)
-        if virus.reason:  # it works, but its signatures are old
+        if virus.reason:  # it works, but its signatures are old or incomplete
             seen.log.gap("malware", virus.reason)
     shutil.rmtree(export, ignore_errors=True)  # not needed any more; the scan's folder is deleted anyway
     if cancel.cancelled:

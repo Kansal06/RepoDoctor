@@ -54,6 +54,11 @@ def probe(exe: Path | None, cancel: process.Cancel | None = None) -> Probe:
     version, built = found[1], found[2]
     if not built:
         return Probe(None, "no_signatures", "ClamAV is installed but has no signatures. Run freshclam to download them.")
+    # An interrupted download leaves only some of the files, and ClamAV gives the date of one of them.
+    if _database(exe) and not all(any((exe.parent / "database" / f"{part}.{kind}").exists() for kind in ("cvd", "cld"))
+                                  for part in ("main", "daily", "bytecode")):
+        return Probe(f"{version}, signatures incomplete", "incomplete_signatures",
+                     "Some of ClamAV's signatures are not there, so known malware can be missed. Run freshclam to download them.")
     try:
         date = datetime.strptime(built.strip(), "%a %b %d %H:%M:%S %Y")
     except ValueError:
