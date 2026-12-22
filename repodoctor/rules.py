@@ -1,0 +1,54 @@
+"""The only place that decides severity. Bump VERSION whenever a rule or a severity changes."""
+
+from __future__ import annotations
+
+import re
+
+VERSION = "1"
+
+# Unused or redundant code. Every other Ruff or ESLint rule we enable is a likely bug: medium.
+_LOW_RUFF = {
+    "F401", "F504", "F522", "F523", "F541", "F811", "F841", "F842",
+    "B005", "B007", "B009", "B010", "B011", "B013", "B014", "B018", "B904", "B905",
+}
+_LOW_ESLINT = {
+    "@typescript-eslint/no-unused-vars", "no-empty", "no-extra-boolean-cast", "no-regex-spaces",
+    "no-shadow-restricted-names", "no-unused-labels", "no-unused-private-class-members",
+    "no-useless-assignment", "no-useless-catch", "no-useless-escape", "preserve-caught-error",
+}
+_FIXED = {
+    "readme:missing": "medium",
+    "readme:section": "low",
+    "links:missing-file": "low",
+    "links:missing-anchor": "low",
+}
+_EXAMPLE_PATH = re.compile(
+    r"(^|/)(tests?|__tests__|spec|specs|fixtures?|examples?|samples?|docs?|testdata|mocks?)(/|$)"
+    r"|(^|/)(test_[^/]*|[^/]*[._-](test|spec|example|sample)(\.[^/]*)?)$",
+    re.IGNORECASE,
+)
+
+
+def severity(rule_id: str) -> str:
+    """Severity of a lint, README or link rule. Secrets and vulnerabilities have their own functions."""
+    tool, _, rule = rule_id.partition(":")
+    if tool == "ruff":
+        return "low" if rule in _LOW_RUFF else "medium"
+    if tool == "eslint":
+        return "low" if rule in _LOW_ESLINT else "medium"
+    return _FIXED[rule_id]
+
+
+def secret(rule: str, path: str) -> tuple[str, str]:
+    """(severity, confidence) of a Gitleaks rule. A pattern without a known provider is a guess."""
+    if rule.startswith("generic-"):
+        return "medium", "low" if _EXAMPLE_PATH.search(path) else "medium"
+    if _EXAMPLE_PATH.search(path):
+        return "medium", "low"
+    return "critical", "high"
+
+
+def cvss(score: float | None) -> str:
+    if score is None:
+        return "unrated"
+    return "critical" if score >= 9 else "high" if score >= 7 else "medium" if score >= 4 else "low"

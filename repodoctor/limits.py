@@ -1,0 +1,50 @@
+"""Every limit and timeout in one place. Sizes are bytes, times are seconds."""
+
+MB = 1024 * 1024
+
+# Scan
+SCAN_DEADLINE = 300
+FINALIZE_RESERVE = 20
+MAX_QUEUED = 10
+
+# Intake
+FETCH_MAX_DISK = 250 * MB
+MAX_TREE_ENTRIES = 50_000
+MAX_WRITTEN = 150 * MB
+MAX_FILE = 2 * MB
+MAX_LOCKFILE = 20 * MB
+MIN_FREE_DISK = 1024 * MB
+MAX_DEST_PATH = 240
+MAX_TREE_PATH_BYTES = 4096
+RESOLVE_TIMEOUT = 20
+FETCH_TIMEOUT = 150
+METADATA_TIMEOUT = 8
+
+# Processes
+JOB_MEMORY = 3 * 1024 * MB
+OUTPUT_CAP = 64 * MB
+STDERR_KEEP = 64 * 1024
+MAX_COMMAND_CHARS = 24_000
+KILL_WAIT = 3
+
+# Checks
+CHECK_TIMEOUTS = {
+    "ruff": 60,
+    "eslint": 120,
+    "gitleaks": 120,
+    "osv": 90,
+    "readme": 30,
+    "links": 30,
+}
+
+# Findings
+MAX_FINDINGS_PER_CHECK = 10_000
+EXCERPT_LINES = 10
+EXCERPT_CONTEXT = 2
+EXCERPT_LINE_CHARS = 240
+FINGERPRINT_LINES = 5
+MAX_EXCLUSION_EXAMPLES = 200
+MAX_TEXT = 500
+
+# Cleanup
+CLEANUP_BUDGET = 5
