@@ -41,7 +41,7 @@ def hang(tmp_path):
 
 
 def assert_cancelled(lab, scan, started=None):
-    now = lab.wait(scan, "cancelled", seconds=10)
+    now = lab.wait(scan, "cancelled")
     if started:
         assert time.monotonic() - started < 3
     assert {c["status"] for c in now["checks"]} == {"cancelled"}
