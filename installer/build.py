@@ -37,7 +37,7 @@ def main() -> None:
     if subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, check=True).stdout:
         raise SystemExit("Commit your changes first, so that the ZIP is a known version.")
     subprocess.run([shutil.which("npm"), "run", "build"], cwd=PAGE, check=True)
-    version = re.search(r'"(.+)"', (ROOT / "repodoctor" / "__init__.py").read_text("utf-8"))[1]
+    version = re.search(r'__version__ = "(.+)"', (ROOT / "repodoctor" / "__init__.py").read_text("utf-8"))[1]
     target = ROOT / "release" / f"RepoDoctor-{version}.zip"
     target.parent.mkdir(exist_ok=True)
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
