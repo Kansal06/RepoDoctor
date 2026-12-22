@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import limits
+from .checks import osv
 from .models import SEVERITIES, ScanError, Target
 from .redact import SafeFinding
 
@@ -62,6 +63,18 @@ MIGRATIONS = [
     "ALTER TABLE scan ADD COLUMN safety TEXT;",
 ]
 ACTIVE = "('queued','running')"
+GAPS = (
+    "((SELECT count(*) FROM check_run c WHERE c.scan_id=s.id AND c.status IN"
+    " ('partial','unavailable','failed','timed_out'))"
+    # a safety check that is incomplete, or that did not exist yet, is one more
+    " + CASE WHEN s.safety IS NULL THEN s.state='completed' ELSE"
+    " EXISTS (SELECT 1 FROM json_each(s.safety, '$.controls') WHERE json_extract(value, '$.status') IN"
+    " ('limit','unverified') OR json_extract(value, '$.reason') IS NOT NULL) END)"
+)
+# Whether any check gave a result
+CHECKED = "EXISTS (SELECT 1 FROM check_run c WHERE c.scan_id=s.id AND c.status IN ('passed','findings','partial'))"
+# One thing to do: update a package, or solve one group.
+STEP = "CASE check_key WHEN 'osv' THEN package_key(details) ELSE group_key END"
 
 
 def now() -> str:
@@ -87,6 +100,7 @@ class Database:
             db.row_factory = sqlite3.Row
             for pragma in ("journal_mode=WAL", "foreign_keys=ON", "busy_timeout=5000", "secure_delete=ON"):
                 db.execute(f"PRAGMA {pragma}")
+            db.create_function("package_key", 1, osv.package_key, deterministic=True)
         return db
 
     @contextmanager
@@ -252,18 +266,19 @@ class Database:
         return self.connection.execute("SELECT count(*) FROM finding WHERE scan_id=?", (scan,)).fetchone()[0]
 
     @staticmethod
-    def _filter(scan: int, check=None, category=None, severity=None, q=None, group=None) -> tuple[str, list]:
+    def _filter(scan: int, check=None, category=None, severity=None, q=None, group=None, id=None,
+                step=None) -> tuple[str, list]:
         where, values = ["scan_id=?"], [scan]
         for column, value in (("check_key", check), ("category", category), ("severity", severity),
-                              ("group_key", group)):
+                              ("group_key", group), ("id", id), (STEP, step)):
             if value:
                 where.append(f"{column}=?")
                 values.append(value)
         if q:
             like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             where.append("(" + " OR ".join(
-                f"{c} LIKE ? ESCAPE '\\'" for c in ("title", "path", "message", "rule_id")) + ")")
-            values += [like] * 4
+                f"{c} LIKE ? ESCAPE '\\'" for c in ("title", "path", "message", "rule_id", "json_extract(details, '$.package')")) + ")")
+            values += [like] * 5
         return " AND ".join(where), values
 
     def groups(self, scan: int, limit: int, offset: int, **filters) -> tuple[list[sqlite3.Row], int, int]:
@@ -280,6 +295,31 @@ class Database:
             f"SELECT count(DISTINCT group_key), count(*) FROM finding WHERE {where}", values).fetchone()
         return rows, total, findings
 
+    def steps(self, scan: int, limit: int, offset: int, key: str | None) -> tuple[list[dict], int, int]:
+        """(one page of steps, number of steps, number of findings). `osv` holds the (details, remediation) of a package's findings."""
+        where, values = self._filter(scan, step=key)
+        where += " AND severity<>'info'"
+        ranks = range(len(SEVERITIES))
+        rows = self.connection.execute(
+            # With a single min() SQLite takes the bare columns from that row: the worst one, if possible with a path.
+            f"SELECT *, best/2 AS worst FROM (SELECT {STEP} AS step, check_key, rule_id, title, remediation, path,"
+            " min(severity_rank*2 + (path IS NULL)) AS best, count(*) AS count, count(DISTINCT path) AS files, "
+            + ", ".join(f"sum(severity_rank={i}) AS n{i}" for i in ranks)
+            + f" FROM finding WHERE {where} GROUP BY step) ORDER BY worst, CASE worst "
+            + " ".join(f"WHEN {i} THEN n{i}" for i in ranks)
+            + " END DESC, count DESC, step LIMIT ? OFFSET ?", (*values, limit, offset),
+        ).fetchall()
+        steps = {r["step"]: {**dict(r), "osv": []} for r in rows}
+        packages = [r["step"] for r in rows if r["check_key"] == "osv"]
+        for r in self.connection.execute(
+            f"SELECT {STEP} AS step, details, remediation FROM finding WHERE {where} AND check_key='osv'"
+            f" AND {STEP} IN ({','.join('?' * len(packages))}) ORDER BY severity_rank, id", (*values, *packages),
+        ) if packages else ():
+            steps[r["step"]]["osv"].append((json.loads(r["details"]), r["remediation"]))
+        total, findings = self.connection.execute(
+            f"SELECT count(DISTINCT {STEP}), count(*) FROM finding WHERE {where}", values).fetchone()
+        return list(steps.values()), total, findings
+
     def findings(self, scan: int, limit: int, offset: int, **filters) -> tuple[list[sqlite3.Row], int]:
         where, values = self._filter(scan, **filters)
         rows = self.connection.execute(
@@ -292,13 +332,20 @@ class Database:
     def repositories(self) -> list[sqlite3.Row]:
         return self.connection.execute(
             "SELECT r.id, r.owner, r.name, s.id AS scan_id, s.state, s.branch, s.created_at, s.finished_at,"
-            " s.severities, (SELECT count(*) FROM check_run c WHERE c.scan_id=s.id AND c.status IN"
-            " ('partial','unavailable','failed','timed_out'))"
-            # an incomplete safety check is one more
-            " + EXISTS (SELECT 1 FROM json_each(s.safety, '$.controls') WHERE json_extract(value, '$.status') IN"
-            " ('limit','unverified') OR json_extract(value, '$.reason') IS NOT NULL) AS gaps FROM repository r"
+            f" s.severities, {GAPS} AS gaps, {CHECKED} AS checked FROM repository r"
             " JOIN scan s ON s.id=(SELECT max(id) FROM scan WHERE repository_id=r.id) ORDER BY s.id DESC"
         ).fetchall()
+
+    def history(self, scan: int) -> list[sqlite3.Row]:
+        """The newest completed scans of the same repository and branch up to this one, oldest first."""
+        return self.connection.execute(
+            f"SELECT s.id, s.finished_at, s.severities, {GAPS} AS gaps FROM scan s JOIN scan this ON this.id=?"
+            " WHERE s.repository_id=this.repository_id AND s.id<=this.id AND s.state='completed'"
+            # The branch is stored when a scan completes. Before that, no requested branch means the default one.
+            " AND s.branch=COALESCE(this.branch, this.requested_ref, (SELECT branch FROM scan d WHERE"
+            " d.repository_id=this.repository_id AND d.id<this.id AND d.state='completed' AND d.requested_ref IS NULL"
+            " ORDER BY d.id DESC LIMIT 1)) ORDER BY s.id DESC LIMIT 12", (scan,)
+        ).fetchall()[::-1]
 
     def delete_repository(self, repository: int) -> str:
         """deleted | missing | active"""

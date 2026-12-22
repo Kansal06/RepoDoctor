@@ -48,6 +48,22 @@ def evaluate(ctx, sources, code=0):
     return osv._evaluate(ctx, inputs, [(inputs.locks, result(ctx, sources, code))])
 
 
+@pytest.mark.parametrize(("events", "expected"), [
+    ([{"introduced": "0"}, {"fixed": "1.2.3"}], None),
+    ([{"introduced": "0"}, {"fixed": "1.2.3"}, {"introduced": "2.0.0-rc.1"}], ["2.0.0-rc.1"]),
+    ([{"introduced": "2.0.0"}, {"introduced": "0"}, {"last_affected": "2.0.4"}, {"fixed": "1.2.3"}], ["2.0.0"]),
+    ([{"introduced": "2.0.0"}, {"introduced": "0"}, {"fixed": "2.0.4"}, {"fixed": "1.2.3"}], None),
+])
+def test_where_a_flaw_came_back(tmp_path, events, expected):
+    ctx = context(tmp_path, {"package-lock.json": _LOCK})
+    js = sample(ctx)[0]
+    for vuln in js["packages"][0]["vulnerabilities"]:
+        for affected in vuln["affected"]:
+            affected["ranges"] = [{"type": "SEMVER", "events": events}]
+    finding, = evaluate(ctx, [js], 1).findings
+    assert "1.2.3" in finding.details["fixed_versions"] and finding.details.get("open_from") == expected
+
+
 def test_real_sample(tmp_path):
     ctx = context(tmp_path, {"package-lock.json": _LOCK, "requirements/dev.txt": "requests==2.19.0\nflask"})
     report = evaluate(ctx, sample(ctx), 1)

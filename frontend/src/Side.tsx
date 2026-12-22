@@ -1,0 +1,104 @@
+import { useEffect, useRef, useState } from "react";
+import type { Repository } from "./api";
+import type { IconName } from "./icons";
+import { isActive, number, plural, setTheme, useTheme } from "./lib";
+import { Icon, Link, listGap, listNothing, serious, SEVERITY, Tile, total, worst, type Tone } from "./ui";
+
+/** Icon, colour and words for the latest scan. A gap never gets the green tick. */
+function look(scan: Repository["scan"]): [IconName, Tone, string] {
+  const { state, severities } = scan;
+  if (isActive(state)) return ["loader", "", state === "queued" ? "Waiting" : "Scanning now"];
+  if (state === "failed") return ["warn", "medium", "Scan failed"];
+  if (state === "cancelled") return ["minus", "none", "Scan cancelled"];
+  if (listNothing(scan)) return ["help", "medium", "Could not be checked"];
+  const gap = listGap(scan);
+  const top = worst(severities), sum = total(severities), bad = serious(severities);
+  if (!top) return gap ? ["help", "none", "Not fully checked"] : ["check", "good", "No problems found"];
+  const text = bad ? `${number(bad)} serious of ${number(sum)}` : plural(sum, "problem");
+  return [SEVERITY[top].icon, SEVERITY[top].tone, text + (gap ? ", not fully checked" : "")];
+}
+
+export function Side({ repositories, current }: { repositories: Repository[] | null; current: string | null }) {
+  const [open, setOpen] = useState(false);
+  const side = useRef<HTMLElement>(null);
+  const menu = useRef<HTMLButtonElement>(null);
+  const theme = useTheme();
+
+  function close() {
+    setOpen(false);
+    menu.current?.focus(); // does nothing on a wide screen, where the button is not shown
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    side.current?.querySelector("a")?.focus();
+    const escape = (event: KeyboardEvent) => event.key === "Escape" && close();
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [open]);
+
+  const onGo = open ? close : undefined;
+  return (
+    <>
+      <aside
+        ref={side}
+        id="side"
+        className={`side ${open ? "open" : ""}`}
+        aria-label="Repositories"
+        // Tab past the end: the page behind the shade must not get the focus while the drawer covers it.
+        onBlur={(e) => open && e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}
+      >
+        <Link to={{}} onGo={onGo} className="brand">
+          <Tile icon="pulse" />
+          <span><b>RepoDoctor</b><small className="soft small">On this computer</small></span>
+        </Link>
+        <Link to={{}} onGo={onGo} className="btn main"><Icon name="plus" />New scan</Link>
+        {!!repositories?.length && (
+          <>
+            <h2>Your repositories</h2>
+            <ul className="repos">
+              {repositories.map((r) => {
+                const [icon, tone, text] = look(r.scan);
+                return (
+                  <li key={r.id}>
+                    <Link
+                      to={{ scan: r.scan.id }}
+                      onGo={onGo}
+                      title={`${r.owner}/${r.name}`}
+                      aria-current={String(r.scan.id) === current ? "page" : undefined}
+                    >
+                      {icon === "loader"
+                        ? <span className="tile mini"><Icon name="loader" className="spin" /></span>
+                        : <Tile icon={icon} tone={tone} size="mini" />}
+                      <span className="grow"><b className="clip">{r.name}</b><small>{text}</small></span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+        <div className="theme" role="group" aria-label="Colours">
+          <button type="button" aria-pressed={theme === "light"} onClick={() => setTheme("light")}><Icon name="sun" className="s" />Light</button>
+          <button type="button" aria-pressed={theme === "dark"} onClick={() => setTheme("dark")}><Icon name="moon" className="s" />Dark</button>
+        </div>
+      </aside>
+      <div className="shade" hidden={!open} onClick={close} />
+      <div className="bar">
+        <button
+          ref={menu}
+          type="button"
+          className="btn sq plain"
+          aria-label="Your repositories"
+          aria-expanded={open}
+          aria-controls="side"
+          onClick={() => setOpen(true)}
+        >
+          <Icon name="menu" />
+        </button>
+        <Link to={{}} className="brand"><Tile icon="pulse" /><b>RepoDoctor</b></Link>
+        <Link to={{}} className="btn main push"><Icon name="plus" />New scan</Link>
+      </div>
+    </>
+  );
+}

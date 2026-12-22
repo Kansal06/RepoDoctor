@@ -1,5 +1,6 @@
 """Check resolved npm and Python packages against OSV."""
 
+import hashlib
 import json
 import posixpath
 import re
@@ -296,6 +297,7 @@ class _Advisory:
     score: float | None
     summary: str = ""
     fixes: set[str] = field(default_factory=set)
+    open: set[str] = field(default_factory=set)  # affected from here on, with no fix after it
 
 
 def _advisories(item, ecosystem, name):
@@ -331,7 +333,12 @@ def _advisories(item, ecosystem, name):
                     continue
                 for span in affected.get("ranges", []):
                     if span.get("type") != "GIT":
-                        advisory.fixes.update(_strings([e["fixed"] for e in span["events"] if "fixed" in e]))
+                        events = {k: _strings([e[k] for e in span["events"] if k in e])
+                                  for k in ("introduced", "fixed", "last_affected")}
+                        advisory.fixes.update(events["fixed"])
+                        # shortcut: a range that ends without a fix counts as open to the end, until a report needs it
+                        advisory.open.update(v for v in events["introduced"]
+                                             if not any(_release(e) >= _release(v) for e in events["fixed"]))
         if not isinstance(advisory.summary, str) or not all(re.fullmatch(r"[\w.-]+", s) for s in advisory.ids):
             raise ValueError
         yield advisory
@@ -387,6 +394,7 @@ def _merge(groups):
                 continue
             group.ids.update(other.ids)
             group.fixes.update(other.fixes)
+            group.open.update(other.open)
             group.summary = group.summary or other.summary
             if other.score is not None and (group.score is None or group.score < other.score):
                 group.score = other.score
@@ -397,17 +405,68 @@ def _merge(groups):
             yield group
 
 
-def _fixes(installed, fixes):
-    def numbers(version):
-        parts = list(map(int, version.split(".")))
-        while parts and parts[-1] == 0:
-            parts.pop()
-        return parts
+def _numbers(version):
+    parts = list(map(int, version.split(".")))
+    while parts and parts[-1] == 0:
+        parts.pop()
+    return parts
 
-    if all(re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,12})*", v) for v in [installed, *fixes]):
-        current = numbers(installed)
-        return sorted((v for v in fixes if numbers(v) > current), key=numbers), True
+
+def _release(version):
+    """8.0.0-beta.1 -> [8]. Close enough to compare where affected ranges begin and end."""
+    return _numbers(m[0]) if (m := re.match(r"[0-9]{1,12}(?:\.[0-9]{1,12})*", version)) else []
+
+
+def _ordered(versions) -> bool:
+    return all(re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,12})*", v) for v in versions)
+
+
+def _fixes(installed, fixes):
+    if _ordered([installed, *fixes]):
+        current = _numbers(installed)
+        return sorted((v for v in fixes if _numbers(v) > current), key=_numbers), True
     return sorted(fixes), len(fixes) <= 1
+
+
+def package_key(details: str) -> str | None:
+    """One key for all stored findings of a package. Hashed, because a name can be longer than a URL allows."""
+    d = json.loads(details)
+    if "package" not in d:  # SQLite may ask about a finding of another check before it filters by check
+        return None
+    name = _pypi_name(d["package"]) if d["ecosystem"] == "PyPI" else d["package"]
+    return hashlib.sha256(json.dumps(["osv", d["ecosystem"], name]).encode()).hexdigest()[:16]
+
+
+def _solves(version, fixes, open_from=()) -> bool:
+    """Whether this version has one of the fixes. Fixes with other first numbers belong to other release lines."""
+    if any(_release(v) <= _numbers(version) for v in open_from):  # it came back later and has no fix there
+        return False
+
+    def line(v):
+        return v.split(".")[0].lstrip("0")
+
+    later = [v for v in fixes if _numbers(v) > _numbers(version)]
+    if not later:
+        return True
+    return line(version) in {line(v) for v in fixes if v not in later} and line(version) not in map(line, later)
+
+
+def common_fix(details: list[dict]) -> str | None:
+    """The version that solves all these findings of one package, or None if that is not certain."""
+    name = details[0]["package"]
+    if redact.HIDDEN in name or name.endswith("…"):  # this can be more than one package
+        return None
+    fixes = {v for d in details for v in d["fixed_versions"]}
+    if not all(d["fixed_versions"] for d in details) or not _ordered(fixes | {d["version"] for d in details}):
+        return None
+    return next((v for v in sorted(fixes, key=_numbers)
+                 if all(_solves(v, d["fixed_versions"], d.get("open_from", ())) for d in details)), None)
+
+
+def common_remedy(details: list[dict], remedies: set[str]) -> str:
+    if fixed := common_fix(details):
+        return f"Update {details[0]['package']} to {fixed} or a later fixed version."
+    return remedies.pop() if len(remedies) == 1 else "No single version is known to fix all of these. Check each one."
 
 
 def _findings(packages):
@@ -434,7 +493,8 @@ def _findings(packages):
                 message=f"{name} {version} is affected by {canonical}: {group.summary or 'No summary available.'}",
                 remediation=remedy, help_url=f"https://osv.dev/vulnerability/{canonical}",
                 details=dict(ecosystem=ecosystem, package=name, version=version, advisories=sorted(group.ids),
-                             fixed_versions=fixes, sources=sorted(sources[key])),
+                             fixed_versions=fixes, sources=sorted(sources[key]),
+                             **({"open_from": sorted(group.open)} if fixes and group.open else {})),
                 context=f"{ecosystem}|{name}|{canonical}", group=(*key, canonical),
             )
 

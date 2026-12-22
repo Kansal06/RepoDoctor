@@ -1,104 +1,124 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
-import { addressOf, api, ApiError, errorText, NOT_RESPONDING, startScan, type Scan } from "./api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { addressOf, api, ApiError, errorText, NOT_RESPONDING, startScan, type Repository, type Scan } from "./api";
 import { go, isActive, useQuery } from "./lib";
+import { Live } from "./Live";
 import { Report } from "./Report";
+import { Side } from "./Side";
 import { Start } from "./Start";
-import { Alert } from "./ui";
+import { Icon, Link, show } from "./ui";
+
+const inAddress = () => new URLSearchParams(window.location.search).get("scan");
 
 export function App() {
   const id = useQuery().get("scan");
-  const [address, setAddress] = useState("");
+  const { scan, missing, offline, setScan, update } = useScan(id);
+  const [repositories, setRepositories] = useState<Repository[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const field = useRef<HTMLInputElement>(null);
-  const { scan, missing, offline, setScan } = useScan(id);
+  const [started, setStarted] = useState(0);
+  const busy = useRef(false);
 
+  useEffect(() => setProblem(null), [id]);
   useEffect(() => {
-    setProblem(null);
-    if (!id) {
-      setAddress("");
-      field.current?.focus();
+    document.title = scan ? `${scan.repository.owner}/${scan.repository.name} - RepoDoctor` : "RepoDoctor";
+  }, [scan]);
+
+  // The list changes when a scan starts, ends or is deleted. A scan that nobody watches can end too.
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function load() {
+      let again = true;
+      try {
+        const { items } = await api<{ items: Repository[] }>("/api/repositories");
+        if (stopped) return;
+        setRepositories(items);
+        again = items.some((r) => isActive(r.scan.state));
+      } catch {
+        // The last list stays.
+      }
+      if (again && !stopped) timer = setTimeout(load, 5000);
     }
-  }, [id]);
+    void load();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [id, scan?.id, scan?.state, started]);
 
-  // The address stays in the field, so a failed scan can be corrected and sent again.
-  const known = scan ? addressOf(scan) : null;
-  useEffect(() => {
-    if (known) setAddress(known);
-  }, [known, id]);
-
-  const start = useCallback(async (url: string) => {
+  const start = useCallback(async (address: string) => {
+    if (busy.current) return; // a second click before React has disabled the button
+    busy.current = true;
     setSending(true);
     setProblem(null);
+    const from = inAddress();
     try {
-      const next = await startScan(url);
+      const next = await startScan(address);
+      setStarted(next.id); // the list shows it, also to someone who has gone to another page
+      if (inAddress() !== from) return;
       setScan(next);
       go({ scan: next.id });
+      window.scrollTo(0, 0);
     } catch (error) {
-      setProblem(errorText(error));
+      if (inAddress() === from) setProblem(errorText(error));
     } finally {
+      busy.current = false;
       setSending(false);
     }
   }, [setScan]);
 
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    if (address.trim()) void start(address.trim());
-    else field.current?.focus();
-  }
-
-  function home(event: MouseEvent) {
-    if (event.ctrlKey || event.metaKey || event.shiftKey) return;
-    event.preventDefault();
-    go({});
-  }
-
   return (
     <>
-      <header className="border-b border-hairline bg-surface">
-        <div className="page-width flex flex-wrap items-center gap-x-6 gap-y-2 py-2.5">
-          <a href="/" onClick={home} className="font-semibold tracking-tight">
-            RepoDoctor
-          </a>
-          <form onSubmit={submit} className="flex min-w-60 flex-1 gap-2">
-            <input
-              ref={field}
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              aria-label="GitHub repository address"
-              placeholder="https://github.com/owner/repository"
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              className="field flex-1 font-mono text-sm"
-            />
-            <button
-              disabled={sending}
-              className="h-9 rounded-sm bg-action px-5 font-semibold text-on-action disabled:opacity-60"
-            >
-              Scan
-            </button>
-          </form>
-        </div>
-      </header>
-      <main className="page-width pb-16">
-        {(problem || offline) && (
-          <div className="pt-4">
-            <Alert>{problem ?? NOT_RESPONDING}</Alert>
-          </div>
-        )}
-        {!id && <Start />}
-        {id && missing && (
-          <div className="pt-8">
-            <h1 className="text-verdict">This scan does not exist</h1>
-            <p className="mt-2">It may have been removed. Enter an address above to scan a repository.</p>
-          </div>
-        )}
-        {id && !missing && !scan && !offline && <p className="pt-8 text-muted">Loading the report</p>}
-        {scan && <Report key={scan.id} scan={scan} onScan={start} onChange={setScan} />}
+      <Side repositories={repositories} current={id} />
+      <main>
+        {!id ? <Start repositories={repositories} problem={problem} sending={sending} onScan={(address) => void start(address)} />
+          : missing ? (
+            <div className="inner">
+              <section className="card">
+                <h1>This scan does not exist</h1>
+                <p className="soft">It may have been deleted.</p>
+                <p className="row wrap end"><Link to={{}} className="btn main"><Icon name="plus" />New scan</Link></p>
+              </section>
+            </div>
+          ) : scan ? (
+            <ScanPage key={scan.id} scan={scan} offline={offline} problem={problem} sending={sending}
+              onChange={update} onScan={() => void start(addressOf(scan))} />
+          ) : (
+            <div className="inner">
+              {offline ? <p role="alert" className="card error"><Icon name="warn" />{NOT_RESPONDING}</p> : <p className="soft">Loading the report</p>}
+            </div>
+          )}
       </main>
     </>
   );
+}
+
+function ScanPage(props: {
+  scan: Scan; offline: boolean; problem: string | null; sending: boolean; onChange: (s: Scan) => void; onScan: () => void;
+}) {
+  const { scan } = props;
+  // Someone who watched the scan sees how it ends, and opens the report when ready.
+  const [watching, setWatching] = useState(isActive(scan.state));
+  const [error, setError] = useState<string | null>(null);
+
+  // Cancel is gone when the scan stops early, so the focus goes to the new heading.
+  const stopped = watching && (scan.state === "cancelled" || scan.state === "failed");
+  useEffect(() => { if (stopped) show("title"); }, [stopped]);
+
+  async function cancel() {
+    setError(null);
+    try {
+      props.onChange(await api<Scan>(`/api/scans/${scan.id}/cancel`, { method: "POST" }));
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  if (isActive(scan.state) || (watching && scan.state === "completed")) {
+    return <Live scan={scan} offline={props.offline} error={error} onCancel={() => void cancel()} onOpen={() => {
+      setWatching(false);
+      show("title");
+      window.scrollTo(0, 0);
+    }} />;
+  }
+  return <Report scan={scan} problem={props.problem} sending={props.sending} onScan={props.onScan} />;
 }
 
 /** The scan with this id, refreshed once a second while it is active. The last data stays when the server stops. */
@@ -106,6 +126,12 @@ function useScan(id: string | null) {
   const [scan, setScan] = useState<Scan | null>(null);
   const [missing, setMissing] = useState(false);
   const [offline, setOffline] = useState(false);
+
+  // Answers can arrive late: after another scan was opened, or after this one has ended.
+  const update = useCallback((next: Scan) => {
+    if (String(next.id) !== inAddress()) return;
+    setScan((old) => (old?.id === next.id && isActive(next.state) && !isActive(old.state) ? old : next));
+  }, []);
 
   useEffect(() => {
     setMissing(false);
@@ -119,7 +145,7 @@ function useScan(id: string | null) {
       try {
         const next = await api<Scan>(`/api/scans/${encodeURIComponent(id!)}`);
         if (stopped) return;
-        setScan(next);
+        update(next);
         setOffline(false);
         again = isActive(next.state);
       } catch (error) {
@@ -136,7 +162,7 @@ function useScan(id: string | null) {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [id]);
+  }, [id, update]);
 
-  return { scan: scan && String(scan.id) === id ? scan : null, missing, offline, setScan };
+  return { scan: scan && String(scan.id) === id ? scan : null, missing, offline, setScan, update };
 }

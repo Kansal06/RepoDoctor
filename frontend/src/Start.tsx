@@ -1,150 +1,136 @@
-import { useEffect, useRef, useState } from "react";
-import { api, errorText, type Counts, type Repository, type Tool } from "./api";
-import { date, go, isActive, plural } from "./lib";
-import { Gap, RemoveDialog, SEVERITIES, SEVERITY, total } from "./ui";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { api, type Repository, type Tool } from "./api";
+import type { IconName } from "./icons";
+import { number, plural } from "./lib";
+import { checkName, Icon, Link, listGap, listNothing, serious, SEVERITIES, SEVERITY, Tile, total, type Tone } from "./ui";
 
-const FIRST = 8;
+// Only catches what is clearly something else. The server decides the rest.
+const ADDRESS = /^((https?:\/\/)?(www\.)?github\.com\/)?[a-z\d-]+\/[\w.-]+/i;
+const INVALID = "Enter a GitHub repository URL, such as https://github.com/owner/project.";
 
-export function Start() {
-  const [repositories, setRepositories] = useState<Repository[] | null>(null);
+const LOOKS_AT: [IconName, Tone, string, string][] = [
+  ["shield", "violet", "Security", "Dangerous files, leaked passwords and keys"],
+  ["package", "", "Packages", "Old packages with known security holes"],
+  ["code", "good", "Code and docs", "Likely mistakes, README and broken links"],
+];
+
+const without = ({ tool, label, check }: Tool) =>
+  tool === "Git" ? "Nothing can be scanned without it."
+    : tool === "ClamAV" ? "Everything else works without it, but known malware is not fully checked."
+    : `The check "${check ? checkName(check) : label}" cannot run.`;
+
+export function Start({ repositories, problem, sending, onScan }: {
+  repositories: Repository[] | null;
+  problem: string | null;
+  sending: boolean;
+  onScan: (address: string) => void;
+}) {
+  const [address, setAddress] = useState("");
+  const [invalid, setInvalid] = useState(false);
   const [missing, setMissing] = useState<Tool[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [all, setAll] = useState(false);
-  const [removing, setRemoving] = useState<Repository | null>(null);
-  const [removeError, setRemoveError] = useState<string | null>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const message = invalid ? INVALID : problem;
 
   useEffect(() => {
-    document.title = "RepoDoctor";
-    api<{ items: Repository[] }>("/api/repositories").then((r) => setRepositories(r.items), (e) => setError(errorText(e)));
     api<{ tools: Tool[] }>("/api/status").then((s) => setMissing(s.tools.filter((t) => !t.found)), () => {});
   }, []);
+  // On arrival, and again when the server refuses the address.
+  useEffect(() => field.current?.focus(), [problem]);
 
-  async function remove(repository: Repository) {
-    try {
-      await api(`/api/repositories/${repository.id}`, { method: "DELETE" });
-      setRepositories((list) => list?.filter((r) => r.id !== repository.id) ?? null);
-      setRemoving(null);
-      heading.current?.focus();
-    } catch (e) {
-      setRemoveError(errorText(e));
-    }
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (sending) return;
+    const text = address.trim();
+    const wrong = !ADDRESS.test(text);
+    setInvalid(wrong);
+    if (wrong) field.current?.focus();
+    else onScan(text);
   }
 
-  const shown = all ? repositories : repositories?.slice(0, FIRST);
+  const recent = repositories?.filter((r) => r.scan.state === "completed").slice(0, 4) ?? [];
   return (
-    <div className="pt-10">
-      <h1 className="text-verdict">Scan a repository</h1>
-      <p className="mt-2 max-w-[64ch]">
-        RepoDoctor reads one commit of a public GitHub repository and reports what was checked, what could not be
-        checked, and what was found.
-      </p>
-      <p className="mt-3 max-w-[64ch] text-sm text-muted">
-        Scan only repositories you own or trust. Code is downloaded from GitHub and checked on this computer. Package
-        names and versions are sent to osv.dev.
-      </p>
-
-      {missing.length > 0 && (
-        <section className="mt-8" aria-labelledby="missing">
-          <h2 id="missing" className="font-semibold">Missing tools</h2>
-          <ul className="mt-1 text-sm">
-            {missing.map((t) => (
-              <li key={t.label} className="border-t border-hairline py-1.5">
-                {t.reason}{" "}
-                {t.tool === "Git" ? "Nothing can be scanned without it."
-                  : t.tool === "ClamAV" ? "Everything else works without it, but known malware is not fully verified."
-                  : `The ${t.label} check cannot run.`}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {error && <p role="alert" className="mt-8">{error}</p>}
-
-      {repositories && repositories.length > 0 && (
-        <section className="mt-10">
-          <h2 id="recent" ref={heading} tabIndex={-1} className="font-semibold">Recent repositories</h2>
-          <table aria-labelledby="recent" className="mt-2 w-full text-sm max-sm:block">
-            <thead className="max-sm:sr-only">
-              <tr className="border-b border-control text-left text-muted">
-                <th className="w-2/5 py-1.5 font-normal">Repository</th>
-                <th className="py-1.5 font-normal">Latest result</th>
-                <th className="py-1.5 font-normal">Scanned</th>
-                <th className="py-1.5"><span className="sr-only">Actions</span></th>
-              </tr>
-            </thead>
-            <tbody className="max-sm:block">
-              {shown!.map((r) => {
-                const name = `${r.owner}/${r.name}`;
-                return (
-                  <tr key={r.id} className="border-b border-hairline max-sm:grid max-sm:grid-cols-[1fr_auto] max-sm:gap-x-3 max-sm:py-2">
-                    <th scope="row" className="py-1.5 pr-4 text-left font-normal wrap-anywhere max-sm:py-0">
-                      <a
-                        href={`/?scan=${r.scan.id}`}
-                        className="link inline-block py-0.5 text-base"
-                        onClick={(e) => {
-                          if (e.ctrlKey || e.metaKey || e.shiftKey) return;
-                          e.preventDefault();
-                          go({ scan: r.scan.id });
-                        }}
-                      >
-                        {name}
-                      </a>
-                    </th>
-                    <td className="py-1.5 pr-4 max-sm:col-start-1 max-sm:py-0"><Outcome scan={r.scan} /></td>
-                    <td className="py-1.5 pr-4 whitespace-nowrap text-muted max-sm:col-start-1 max-sm:py-0">
-                      {date(r.scan.finished_at ?? r.scan.created_at)}
-                    </td>
-                    <td className="py-0.5 text-right max-sm:col-start-2 max-sm:row-span-3 max-sm:row-start-1 max-sm:py-0">
-                      <button
-                        type="button"
-                        className="quiet"
-                        aria-label={`Remove ${name}`}
-                        onClick={() => {
-                          setRemoveError(null);
-                          setRemoving(r);
-                        }}
-                      >
-                        Remove
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          {!all && repositories.length > FIRST && (
-            <button type="button" className="quiet mt-2" onClick={() => setAll(true)}>Show more</button>
+    <div className="inner start">
+      <div>
+        <h1>Check any public GitHub repository</h1>
+        <p className="soft" style={{ marginTop: 8, fontSize: 17, lineHeight: "26px", maxWidth: "56ch" }}>
+          Paste a link. RepoDoctor looks for problems and tells you, in simple words, what to fix first.
+        </p>
+      </div>
+      <div className="card ask">
+        <form onSubmit={submit} noValidate>
+          <label htmlFor="url">GitHub repository URL</label>
+          <div className="line">
+            <div className="in">
+              <Icon name="link" />
+              <input
+                ref={field}
+                id="url"
+                className="field"
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder="https://github.com/owner/project"
+                aria-invalid={!!message}
+                aria-describedby={message ? "url-problem" : undefined}
+              />
+            </div>
+            <button className="btn main" disabled={sending}>Scan repository</button>
+          </div>
+          {message && (
+            <p id="url-problem" role="alert" className="error small" style={{ marginTop: 10 }}>
+              <Icon name="warn" className="s" />{message}
+            </p>
           )}
-        </section>
+        </form>
+        <p className="soft small row" style={{ marginTop: 14, alignItems: "flex-start" }}>
+          <Icon name="lock" className="s" />
+          <span>Everything runs on this computer. Only package names and versions are sent out, to osv.dev. Scan only repositories you own or trust.</span>
+        </p>
+      </div>
+      {missing.length > 0 && (
+        <div className="gap small">
+          <Icon name="warn" />
+          <ul className="any">{missing.map((t) => <li key={t.label}>{t.reason} {without(t)}</li>)}</ul>
+        </div>
       )}
-      {removing && (
-        <RemoveDialog
-          name={`${removing.owner}/${removing.name}`}
-          error={removeError}
-          onRemove={() => void remove(removing)}
-          onClose={() => setRemoving(null)}
-        />
+      <div className="three">
+        {LOOKS_AT.map(([icon, tone, name, about]) => (
+          <div key={name}><Tile icon={icon} tone={tone} /><div><h3>{name}</h3><p className="soft small">{about}</p></div></div>
+        ))}
+      </div>
+      {recent.length > 0 && (
+        <section aria-labelledby="recent">
+          <div className="head"><h2 id="recent">Recent scans</h2></div>
+          <div className="tiles">{recent.map((r) => <Recent key={r.id} repository={r} />)}</div>
+        </section>
       )}
     </div>
   );
 }
 
-function Outcome({ scan }: { scan: Repository["scan"] }) {
-  if (isActive(scan.state)) return <>Scanning now</>;
-  if (scan.state === "failed") return <>No report: the scan failed</>;
-  if (scan.state === "cancelled") return <>No report: the scan was cancelled</>;
-  const counts: Counts = scan.severities ?? {};
+function Recent({ repository: { owner, name, scan } }: { repository: Repository }) {
+  const counts = scan.severities ?? {};
+  const sum = total(counts), bad = serious(counts);
+  const gap = listGap(scan);
   return (
-    <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      {total(counts) === (counts.info ?? 0) && <span>No problems found</span>}
-      {SEVERITIES.filter((s) => counts[s]).map((s) => (
-        <span key={s}>
-          {counts[s]!.toLocaleString("en")} <span className={SEVERITY[s].color}>{SEVERITY[s].label.toLowerCase()}</span>
-        </span>
-      ))}
-      {!!scan.gaps && <Gap>{plural(scan.gaps, "gap")}</Gap>}
-    </span>
+    <Link to={{ scan: scan.id }} className="card" title={`${owner}/${name}`}>
+      <Tile icon="folder" />
+      <div className="grow">
+        <h3 className="clip">{name}</h3>
+        <p className="soft small">
+          {listNothing(scan) ? "Could not be checked" : bad ? `${number(bad)} serious, ${number(sum)} in total` : sum ? plural(sum, "problem") + (counts.unrated ? "" : ", none serious") : "No problems found"}
+          {gap && !listNothing(scan) && (sum ? ", not fully checked" : " in what was checked")}
+        </p>
+        {sum > 0 && (
+          <div className="split" aria-hidden>
+            {SEVERITIES.filter((s) => s !== "info" && counts[s]).map((s) => (
+              <i key={s} style={{ flex: counts[s], background: `var(--${SEVERITY[s].tone})` }} />
+            ))}
+          </div>
+        )}
+      </div>
+    </Link>
   );
 }

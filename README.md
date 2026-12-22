@@ -106,7 +106,7 @@ Run this in the project folder:
 .venv\Scripts\python.exe -m repodoctor
 ```
 
-Open <http://127.0.0.1:8765>. Enter a repository in one of these forms and select **Scan**:
+Open <http://127.0.0.1:8765>. Enter a repository in one of these forms and select **Scan repository**:
 
 - `https://github.com/owner/repository`
 - `owner/repository`
@@ -145,23 +145,23 @@ These are the results. They are never mixed:
 
 | Result | Meaning |
 | --- | --- |
-| Confirmed threat | It was measured, or it matches the signature of known malware. Signatures can be wrong. The six checks do not run, and the verdict says so. |
+| Threat found | It was measured, or it matches the signature of known malware. Signatures can be wrong. The six checks do not run, and the verdict says so. |
 | Suspicious | It looks wrong, but it can be innocent. You must decide. The six checks still run. |
 | Limit reached | Something is larger than RepoDoctor reads. This says nothing about intent. A large repository is never called a threat because of its size. |
-| Not verified | It could not be examined. This is a gap, not a pass. |
+| Not checked | It could not be examined. This is a gap, not a pass. |
 | Nothing found | It was examined, and nothing was found. |
-| Does not apply | The repository has nothing for this control to examine. |
+| Not needed here | The repository has nothing for this control to examine. |
 
-RepoDoctor has no health score, so no score can hide a threat. The verdict, the first sentence of a report, is overridden instead.
+RepoDoctor has no health score, so no score can hide a threat. The report starts with the threat instead.
 
 ## The six checks
 
 | Check | What is read | Rules | Not covered |
 | --- | --- | --- | --- |
 | Python code (Ruff) | `.py` and `.pyi` files | Syntax errors, likely bugs and unused code: E9, F and B without B008, in `tools/ruff.toml` | Style, Jupyter notebooks |
-| JS and TS code (ESLint) | `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts` and `.cts` files | ESLint's recommended rules without `no-undef`, and unused variables, in `tools/eslint/eslint.config.mjs` | Type errors, code inside `.vue`, `.svelte` or `.html` files |
-| Secrets (Gitleaks) | Text files in the scanned commit | The rules of Gitleaks 8.30.1, in `tools/gitleaks.toml` | Earlier commits, archives, most lockfiles, some vendored files, secret formats that Gitleaks does not know |
-| Vulnerabilities (OSV-Scanner) | npm and Python lockfiles, requirements files and manifests | Published advisories from osv.dev | Other ecosystems, dependencies without an exact version, whether your code reaches the flaw |
+| JavaScript code (ESLint) | `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts` and `.cts` files | ESLint's recommended rules without `no-undef`, and unused variables, in `tools/eslint/eslint.config.mjs` | Type errors, code inside `.vue`, `.svelte` or `.html` files |
+| Passwords and keys (Gitleaks) | Text files in the scanned commit | The rules of Gitleaks 8.30.1, in `tools/gitleaks.toml` | Earlier commits, archives, most lockfiles, some vendored files, secret formats that Gitleaks does not know |
+| Packages (OSV-Scanner) | npm and Python lockfiles, requirements files and manifests | Published advisories from osv.dev | Other ecosystems, dependencies without an exact version, whether your code reaches the flaw |
 | README (built in) | The README that GitHub displays | It exists and has purpose, usage and license sections. Setup and configuration are expected only when the repository appears to need them | Whether the text is correct. Sections are checked only in Markdown that is mostly in Latin letters |
 | Links (built in) | Markdown files | Relative links and heading anchors match the files in the commit, including letter case | External links, which are counted but not opened, line anchors, links into submodules or outside the repository |
 
@@ -178,11 +178,13 @@ RepoDoctor uses its own rules, not the settings files of the scanned repository.
 | Partly checked | The check ran, but some files or projects were not fully checked. It may also show problems. |
 | Not checked | The check could not run, for example because a tool or an exact dependency version is missing. |
 | Failed | The check stopped with an error or gave a result that cannot be trusted. |
-| Timed out | The check took too long and was stopped. |
-| Does not apply | The repository has nothing for this check to read. |
+| Took too long | The check took too long and was stopped. |
+| Not needed here | The repository has nothing for this check to read. |
 | Cancelled | The scan ended before the check could finish. |
 
-A **gap** is something that should have been checked but was not. Partly checked, Not checked, Failed and Timed out are gaps. Open the row of a check to see the reason. A gap is not a pass.
+A **gap** is something that should have been checked but was not. Partly checked, Not checked, Failed and Took too long are gaps. The card of a check gives the reason. A gap is not a pass.
+
+**Fix these first** groups the findings into steps, the most serious first. For a package it names one version only if that version has a fix for all of its known flaws. **Problems over time** compares up to 12 completed scans of the same branch.
 
 | Severity | Used for |
 | --- | --- |
@@ -214,7 +216,7 @@ Everything is in `%USERPROFILE%\.repodoctor`:
 
 Reports can contain short excerpts of the scanned code.
 
-To delete one repository, select **Remove** next to it on the start page or in its report. This deletes all its scans and results, and it cannot be undone. Cancel an active scan first.
+To delete one repository, open its report and select **Delete**. This deletes all its scans and results, and it cannot be undone. Cancel an active scan first.
 
 To delete everything, stop RepoDoctor and run this command. It cannot be undone.
 
@@ -354,12 +356,13 @@ It uses this third-party work:
 | Work | License |
 | --- | --- |
 | `tools/gitleaks.toml`, a copy of the rules of Gitleaks 8.30.1, © 2019 Zachary Rice | MIT, in `tools/gitleaks.LICENSE` |
-| Atkinson Hyperlegible Next and Mono fonts, from Fontsource | OFL-1.1 |
+| Geist and JetBrains Mono fonts, from Fontsource | OFL-1.1 |
+| Icons from Lucide, in `frontend/src/icons.ts` | ISC, in `frontend/src/icons.LICENSE` |
 | Gitleaks | MIT |
 | OSV-Scanner | Apache-2.0 |
 | Ruff, ESLint, typescript-eslint | MIT |
 | TypeScript | Apache-2.0 |
-| React, Vite, Tailwind CSS | MIT |
+| React, Vite | MIT |
 | FastAPI, markdown-it-py | MIT |
 | Uvicorn, HTTPX, psutil, YARA-X | BSD-3-Clause |
 | ClamAV, optional and not part of RepoDoctor | GPL-2.0 |

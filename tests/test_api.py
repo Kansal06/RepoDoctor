@@ -1,5 +1,6 @@
 """Request guards, error shapes, filters and paging."""
 
+import json
 import sqlite3
 import time
 
@@ -10,7 +11,8 @@ from repodoctor.app import create_app
 from repodoctor.checks.gitleaks import GitleaksCheck
 from repodoctor.checks.ruff import RuffCheck
 from repodoctor.db import Database
-from repodoctor.models import Probe
+from repodoctor.models import SEVERITIES, Probe
+from repodoctor.redact import HIDDEN
 
 FILES = {
     "a.py": "import os\nimport sys\nprint(nope)\n",
@@ -82,6 +84,153 @@ def test_groups_and_places(done):
     assert count(severity="low") == 3 and count(check="ruff") == 4 and count(check="links") == 0
     assert count(q="b_1") == 1 and count(q="b%1") == 0 and count(q="_") == 1 and count(q="' OR 1=1 --") == 0
     assert code(c.get(f"{base}/groups", params={"limit": 101}))[0] == 422
+
+
+def add(made, check, severity="medium", group="g", path="a.py", remediation="Do it.", **details):
+    with made.db.write() as db:
+        db.execute(
+            "INSERT INTO finding (scan_id, check_key, category, rule_id, title, severity, severity_rank, confidence,"
+            " path, link_ok, message, remediation, details, detections, group_key)"
+            " VALUES (?,?,'c',?,'t',?,?,'high',?,1,'m',?,?,'[]',?)",
+            (made.scan["id"], check, f"{check}:x", severity, SEVERITIES.index(severity), path, remediation,
+             json.dumps(details), group))
+
+
+def vulnerable(made, package, version, fixes, severity="high", ecosystem="npm", path="package-lock.json", **more):
+    add(made, "osv", severity, f"{package}{version}{fixes}", path, f"Fix with {fixes}.",
+        ecosystem=ecosystem, package=package, version=version, fixed_versions=fixes, **more)
+
+
+@pytest.fixture
+def empty(done):
+    with done.db.write() as db:
+        db.execute("DELETE FROM finding")
+    done.steps = lambda **params: done.client.get(f"/api/scans/{done.scan['id']}/steps", params=params).json()
+    return done
+
+
+def test_steps_merge_a_package(empty):
+    vulnerable(empty, "minimist", "1.2.0", ["1.2.3"], "medium")
+    vulnerable(empty, "minimist", "1.2.0", ["1.2.6"], "critical")
+    vulnerable(empty, "minimist", "0.2.0", ["0.2.1", "1.2.3"], "medium", path="web/package-lock.json")
+    vulnerable(empty, "minimist", "1.2.0", ["1.2.6"], "low", "PyPI")
+    add(empty, "ruff", "medium")
+    add(empty, "ruff", "medium")
+    add(empty, "safety", "info", "notice")
+    page = empty.steps()
+    npm, ruff, pypi = page["items"]
+    assert page["total"] == 3
+    assert npm == {
+        "key": npm["key"], "check": "osv", "rule_id": "osv:x", "title": "t", "severity": "critical",
+        "counts": {"critical": 1, "medium": 2}, "count": 3, "files": 2, "path": None, "package": "minimist",
+        "versions": ["0.2.0", "1.2.0"], "fixed": "1.2.6",
+        "remediation": "Update minimist to 1.2.6 or a later fixed version.",
+        "why": "This version has a published security flaw. Whether it can be reached depends on how it is used.",
+    }
+    assert ruff == {
+        "key": "g", "check": "ruff", "rule_id": "ruff:x", "title": "t", "severity": "medium", "counts": {"medium": 2},
+        "count": 2, "files": 1, "path": "a.py", "package": None, "versions": [], "fixed": None, "remediation": "Do it.",
+        "why": "This is likely a bug: the code can fail or do something other than intended.",
+    }
+    assert pypi["key"] != npm["key"] and pypi["path"] == "package-lock.json"
+    assert empty.steps(key=npm["key"]) == {"items": [npm], "total": 1, "filtered_total": 3}
+    assert empty.steps(key="' OR 1=1 --") == {"items": [], "total": 0, "filtered_total": 0}
+    assert empty.steps(limit=1, offset=1) == {"items": [ruff], "total": 3, "filtered_total": 6}
+    base = f"/api/scans/{empty.scan['id']}"
+    for step in page["items"]:
+        found = empty.client.get(f"{base}/findings", params={"step": step["key"]}).json()
+        assert found["filtered_total"] == step["count"] and {f["check_key"] for f in found["items"]} == {step["check"]}
+        both = {"step": step["key"], "check": step["check"]}
+        assert empty.client.get(f"{base}/findings", params=both).json() == found
+    assert code(empty.client.get("/api/scans/999/steps")) == (404, "scan_not_found")
+
+
+@pytest.mark.parametrize(("findings", "fixed"), [
+    ([("1.0", ["1.9"]), ("1.0", ["1.10"])], "1.10"),
+    ([("7.3.6", ["7.3.8", "8.3.7"]), ("7.3.6", ["7.3.7", "8.0.1"])], "7.3.8"),  # no need for a new major version
+    ([("1.1", ["1.2.3", "1.4.1"]), ("1.1", ["1.2.1"])], "1.4.1"),  # 1.x may still have it between 1.2.3 and 1.4.1
+    ([("1.1", ["1.2.3", "2.0.5"]), ("1.1", ["2.0.1"])], "2.0.5"),  # 2.0.1 still has the first problem
+    ([("1.0", ["1.1"]), ("2.0", ["2.1"])], "2.1"),
+    ([("1.0", ["1.1"]), ("1.0", [])], None),
+    ([("1.0", ["1.1"]), ("1.0", ["1.2rc1"])], None),
+    ([("1.0rc1", ["1.0"])], None),
+])
+def test_step_version_leaves_nothing_open(empty, findings, fixed):
+    for version, fixes in findings:
+        vulnerable(empty, "p", version, fixes)
+    step, = empty.steps()["items"]
+    assert (step["count"], step["fixed"]) == (len(findings), fixed)
+    if fixed is None and len(findings) > 1:
+        assert step["remediation"].startswith("No single version")
+
+
+def test_step_version_where_a_flaw_came_back(empty):
+    vulnerable(empty, "p", "1.0", ["1.2"], open_from=["2.0.0-rc.1"])
+    assert empty.steps()["items"][0]["fixed"] == "1.2"
+    vulnerable(empty, "p", "1.0", ["2.1"])
+    assert empty.steps()["items"][0]["fixed"] is None  # 2.1 has the first flaw again
+
+
+def test_search_finds_a_package_whose_message_is_withheld(empty):
+    vulnerable(empty, "lod%sh", "1.0", [])
+    found = [empty.client.get(f"/api/scans/{empty.scan['id']}/findings", params={"q": q}).json()["filtered_total"]
+             for q in ("lod%", "lod_sh")]
+    assert found == [1, 0]
+
+
+def test_step_of_an_unusual_package_name(empty):
+    vulnerable(empty, "n" * 499 + "…", "1.0", ["1.1"])
+    vulnerable(empty, HIDDEN, "1.0", ["1.1"])
+    for step in empty.steps()["items"]:
+        assert step["fixed"] is None  # this name can stand for several packages
+        assert empty.steps(key=step["key"])["items"] == [step]
+
+
+def test_step_order(empty):
+    for group, *severities in (("a", "high"), ("b", "high", "low"), ("c", "high", "high"), ("e", "high"),
+                               ("d", "low", "low", "low", "low"), ("f", "critical")):
+        for severity in severities:
+            add(empty, "ruff", severity, group)
+    assert [s["key"] for s in empty.steps()["items"]] == ["f", "c", "b", "a", "e", "d"]
+
+
+def test_one_finding(done):
+    url = f"/api/scans/{done.scan['id']}/findings"
+    every = done.client.get(url).json()
+    assert (every["filtered_total"], every["stored_total"], every["detected_total"]) == (4, 4, 4)
+    item = every["items"][-1]
+    one = done.client.get(url, params={"id": item["id"]}).json()
+    assert one == {"items": [item], "filtered_total": 1, "stored_total": 4, "detected_total": 4}
+    assert item["why"].startswith("This code is unused")
+    for bad in ("0", str(2**63), "x"):
+        assert code(done.client.get(url, params={"id": bad})) == (422, "invalid_request")
+
+
+def test_history(done):
+    def scan(state="completed", branch="main", ref=None, safety='{"controls": []}'):
+        with done.db.write() as db:
+            return db.execute(
+                "INSERT INTO scan (repository_id, state, branch, requested_ref, safety, severities, finished_at,"
+                " created_at, app_version, ruleset_version) VALUES (1,?,?,?,?,'{\"low\": 2}','then','','','')",
+                (state, branch, ref, safety)).lastrowid
+
+    def history(scan):
+        return done.client.get(f"/api/scans/{scan}/history").json()["items"]
+
+    first = done.scan["id"]
+    old, other, failed, last = scan(safety=None), scan(branch="dev", ref="dev"), scan("failed", None), scan()
+    assert [s["id"] for s in history(last)] == [first, old, last]
+    assert [s["gaps"] for s in history(last)] == [1, 1, 0]  # no ClamAV, no safety check yet
+    assert history(last)[1] == {"id": old, "finished_at": "then", "severities": {"low": 2}, "gaps": 1}
+    assert [s["id"] for s in history(old)] == [first, old]
+    assert [s["id"] for s in history(failed)] == [first, old]
+    assert [s["id"] for s in history(other)] == [other]
+    assert [s["id"] for s in history(scan("failed", None, "dev", None))] == [other]
+    listed, = done.client.get("/api/repositories").json()["items"]
+    assert listed["scan"]["gaps"] == 0  # a failed scan has no safety check either
+    more = [scan() for _ in range(12)]
+    assert [s["id"] for s in history(more[-1])] == more
+    assert code(done.client.get("/api/scans/999/history")) == (404, "scan_not_found")
 
 
 def test_scan_description_and_removal(done):

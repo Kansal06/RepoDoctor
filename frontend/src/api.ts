@@ -29,19 +29,21 @@ export interface Skipped {
 
 export type SafetyStatus = "threat" | "suspicious" | "limit" | "unverified" | "passed" | "not_applicable";
 
+export interface Control {
+  key: string;
+  label: string;
+  group: "bombs" | "malware" | "files" | "limits";
+  status: SafetyStatus;
+  count: number;
+  reason: string | null;
+}
+
 export interface Safety {
   status: SafetyStatus;
   blocked: boolean;
   critical: number;
   suspicious: number;
-  controls: {
-    key: string;
-    label: string;
-    group: "bombs" | "malware" | "files" | "limits";
-    status: SafetyStatus;
-    count: number;
-    reason: string | null;
-  }[];
+  controls: Control[];
 }
 
 export interface Scan {
@@ -75,27 +77,39 @@ export interface Details {
   fixed_versions?: string[];
   member?: string;
   files?: string[];
+  sources?: string[];
   [key: string]: unknown;
 }
 
-export interface Group {
+/** One thing to do: all problems of a package, or all places of one rule. */
+export interface Step {
   key: string;
-  title: string;
-  severity: Severity;
   check: string;
   rule_id: string;
+  title: string;
+  severity: Severity;
+  counts: Counts;
   count: number;
   files: number;
-  message: string;
-  why: string;
+  path: string | null;
+  package: string | null;
+  versions: string[];
+  /** The version that solves all of it, or null when there is no such version. */
+  fixed: string | null;
   remediation: string;
-  help_url: string | null;
-  details: Details;
+  why: string;
 }
 
-export interface Groups {
-  items: Group[];
-  group_total: number;
+/** A completed scan of the same branch, for the graph. */
+export interface Past {
+  id: number;
+  finished_at: string;
+  severities: Counts;
+  gaps: number;
+}
+
+export interface Findings {
+  items: Finding[];
   filtered_total: number;
   stored_total: number;
   detected_total: number;
@@ -103,11 +117,18 @@ export interface Groups {
 
 export interface Finding {
   id: number;
+  check_key: string;
+  category: string;
+  rule_id: string;
+  severity: Severity;
   title: string;
   path: string | null;
   start_line: number | null;
   end_line: number | null;
   message: string;
+  why: string;
+  remediation: string;
+  help_url: string | null;
   confidence: string;
   excerpt: { n: number; t: string; f: boolean }[] | null;
   excerpt_reason: string | null;
@@ -127,10 +148,13 @@ export interface Repository {
     finished_at: string | null;
     severities: Counts | null;
     gaps?: number;
+    /** Whether any check gave a result. */
+    checked?: boolean;
   };
 }
 
 export interface Tool {
+  check: string | null;
   label: string;
   tool: string;
   found: boolean;

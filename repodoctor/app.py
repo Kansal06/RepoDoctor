@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from starlette.exceptions import HTTPException
 
 from . import __version__, github_url, redact, rules, summary
+from .checks import osv
 from .db import Database
 from .models import CATEGORIES, SEVERITIES, ScanError, Status, Target
 from .safety import clamav
@@ -137,19 +138,32 @@ def create_app(db: Database, worker: Worker, frontend: Path | None) -> FastAPI:
         return {
             "items": [{**dict(g), "details": json.loads(g["details"]), "why": rules.why(g["rule_id"], g["severity"])}
                       for g in items],
-            "group_total": total, "filtered_total": filtered, "stored_total": db.stored(scan),
-            "detected_total": sum(json.loads(row["severities"] or "{}").values()),
+            "group_total": total, "filtered_total": filtered, **_totals(db, row),
         }
+
+    @app.get("/api/scans/{scan}/steps")
+    def steps(scan: Id, limit: Limit = 50, offset: Offset = 0, key: Text = None):
+        if db.scan(scan) is None:
+            return missing()
+        items, total, findings = db.steps(scan, limit, offset, key)
+        return {"items": [_step(s) for s in items], "total": total, "filtered_total": findings}
+
+    @app.get("/api/scans/{scan}/history")
+    def history(scan: Id):
+        if db.scan(scan) is None:
+            return missing()
+        return {"items": [{**dict(s), "severities": json.loads(s["severities"] or "{}")} for s in db.history(scan)]}
 
     @app.get("/api/scans/{scan}/findings")
     def findings(scan: Id, limit: Limit = 50, offset: Offset = 0, group: Text = None, check: Text = None,
-                 category: Text = None, severity: Text = None, q: Text = None):
+                 category: Text = None, severity: Text = None, q: Text = None,
+                 id: Annotated[int | None, Query(ge=1, le=2**62)] = None, step: Text = None):
         row = db.scan(scan)
         if row is None:
             return missing()
         items, total = db.findings(scan, limit, offset, group=group, check=check, category=category,
-                                   severity=severity, q=q)
-        return {"items": [_finding(f, row) for f in items], "filtered_total": total}
+                                   severity=severity, q=q, id=id, step=step)
+        return {"items": [_finding(f, row) for f in items], "filtered_total": total, **_totals(db, row)}
 
     @app.get("/api/repositories")
     def repositories():
@@ -157,6 +171,7 @@ def create_app(db: Database, worker: Worker, frontend: Path | None) -> FastAPI:
             {"id": r["id"], "owner": r["owner"], "name": r["name"], "scan": {
                 "id": r["scan_id"], "state": r["state"], "branch": r["branch"], "created_at": r["created_at"],
                 "finished_at": r["finished_at"], "severities": json.loads(r["severities"] or "null"), "gaps": r["gaps"],
+                "checked": bool(r["checked"]),
             }} for r in db.repositories()
         ]}
 
@@ -223,6 +238,24 @@ def describe(db: Database, scan: int) -> dict | None:
     }
 
 
+def _totals(db: Database, scan) -> dict:
+    return {"stored_total": db.stored(scan["id"]),
+            "detected_total": sum(json.loads(scan["severities"] or "{}").values())}
+
+
+def _step(s: dict) -> dict:
+    severity, details = SEVERITIES[s["worst"]], [d for d, _ in s["osv"]]
+    return {
+        "key": s["step"], "check": s["check_key"], "rule_id": s["rule_id"], "title": s["title"], "severity": severity,
+        "counts": {name: s[f"n{i}"] for i, name in enumerate(SEVERITIES) if s[f"n{i}"]}, "count": s["count"],
+        "files": s["files"], "path": s["path"] if s["files"] == 1 else None,
+        "package": details[0]["package"] if details else None, "versions": sorted({d["version"] for d in details}),
+        "fixed": osv.common_fix(details) if details else None,
+        "remediation": osv.common_remedy(details, {r for _, r in s["osv"]}) if details else s["remediation"],
+        "why": rules.why(s["rule_id"], severity),
+    }
+
+
 def _finding(f, scan) -> dict:
     link = None
     if f["path"] and f["link_ok"]:
@@ -230,5 +263,6 @@ def _finding(f, scan) -> dict:
                                    f["start_line"], f["end_line"])
     hidden = ("scan_id", "severity_rank", "link_ok", "excerpt", "details", "detections")
     return {**{k: f[k] for k in f.keys() if k not in hidden}, "github_url": link,
+            "why": rules.why(f["rule_id"], f["severity"]),
             "excerpt": json.loads(f["excerpt"] or "null"), "details": json.loads(f["details"]),
             "detections": json.loads(f["detections"])}

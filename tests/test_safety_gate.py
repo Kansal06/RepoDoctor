@@ -292,7 +292,8 @@ def test_api_and_storage(lab, repo, monkeypatch):
     assert (group["severity"], group["category"], group["details"]["kind"]) == ("critical", "Security", "threat")
     assert group["why"] and group["remediation"]
     listed, = lab.client.get("/api/repositories").json()["items"]
-    assert listed["scan"]["gaps"] == 2  # the check that was not run, and malware without ClamAV
+    # the check that was not run, and malware without ClamAV
+    assert (listed["scan"]["gaps"], listed["scan"]["checked"]) == (2, False)
     assert lab.wait_clean(scan["id"])["source_deleted"]
 
 
@@ -301,7 +302,7 @@ def test_missing_clamav_is_a_gap_in_the_list_and_a_missing_tool(lab, repo):
     lab = lab([Watch])
     lab.wait(lab.submit()["id"])
     listed, = lab.client.get("/api/repositories").json()["items"]
-    assert (listed["scan"]["severities"], listed["scan"]["gaps"]) == ({}, 1)
+    assert (listed["scan"]["severities"], listed["scan"]["gaps"], listed["scan"]["checked"]) == ({}, 1, True)
     tools = {t["tool"]: t for t in lab.client.get("/api/status").json()["tools"]}
     assert (tools["ClamAV"]["found"], tools["ClamAV"]["reason"]) == (False, "ClamAV is not installed on this computer.")
 
@@ -315,7 +316,7 @@ def test_a_report_from_before_the_safety_check_says_so(lab, repo):
     old = lab.get(scan["id"])
     assert old["safety"] is None
     assert old["verdict"].endswith(" This report is from before the safety check existed. Scan again to add it.")
-    assert lab.client.get("/api/repositories").json()["items"][0]["scan"]["gaps"] == 0
+    assert lab.client.get("/api/repositories").json()["items"][0]["scan"]["gaps"] == 1
 
 
 def test_an_inspector_that_crashes_is_a_gap(monkeypatch):

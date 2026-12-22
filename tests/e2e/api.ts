@@ -1,17 +1,19 @@
 import type { Page, Request } from '../../frontend/node_modules/@playwright/test'
+import type { Details, Past, Severity, Step } from '../../frontend/src/api'
 
 const version = '0.1.0'
 const commit = 'a1b2c3d4'.repeat(5)
-const categories = ['Code quality', 'Security', 'Dependencies', 'Documentation']
-const severities = ['critical', 'high', 'unrated', 'medium', 'low', 'info']
-const checks = [
+const categories = ['Code quality', 'Security', 'Dependencies', 'Documentation'] as const
+const severities: Severity[] = ['critical', 'high', 'unrated', 'medium', 'low', 'info']
+const checkRows = [
   ['ruff', 'Python code', 'Ruff', '0.15.0', categories[0]],
   ['eslint', 'JS and TS code', 'ESLint', '9.39.0', categories[0]],
   ['gitleaks', 'Secrets', 'Gitleaks', '8.30.0', categories[1]],
   ['osv', 'Vulnerabilities', 'OSV-Scanner', '2.3.0', categories[2]],
   ['readme', 'README', 'built in', '4.0.0', categories[3]],
   ['links', 'Links', 'built in', '4.0.0', categories[3]],
-].map(([key, label, tool, tool_version, category]) => ({ key, label, tool, tool_version, category }))
+] as const
+const checks = checkRows.map(([key, label, tool, tool_version, category]) => ({ key, label, tool, tool_version, category }))
 
 const controls = [
   ['decompression', 'Decompression bombs', 'bombs'], ['nested_archive', 'Nested archives', 'bombs'],
@@ -21,7 +23,7 @@ const controls = [
   ['symlinks', 'Unsafe symbolic links', 'files'], ['file_size', 'Oversized files', 'limits'],
   ['file_count', 'Number of files', 'limits'], ['git_objects', 'Large Git objects', 'limits'],
   ['resources', 'Resource use', 'limits'],
-]
+] as const
 const worst = ['threat', 'suspicious', 'limit', 'unverified', 'passed', 'not_applicable']
 
 /** All 14 controls passed, apart from the ones given as [status, findings, reason]. */
@@ -36,11 +38,11 @@ export function safety(results: Record<string, [status: string, count?: number, 
 }
 
 const unused = {
-  key: '1'.repeat(16), title: 'Unused import', severity: 'low', check: 'ruff', rule_id: 'ruff:F401',
-  category: categories[0], count: 1, files: 1, message: 'The os module is imported but unused.',
+  key: '1'.repeat(16), title: 'Unused import', severity: 'low' as Severity, check: 'ruff', rule_id: 'ruff:F401',
+  category: categories[0] as string, count: 1, files: 1, message: 'The os module is imported but unused.',
   why: 'This code has no effect. It makes the file harder to read and can hide a mistake.',
   remediation: 'Remove the import, or use it.', help_url: 'https://docs.astral.sh/ruff/rules/unused-import/',
-  details: {} as Record<string, string>,
+  details: {} as Details,
 }
 
 export function group(overrides: Partial<typeof unused> = {}) {
@@ -54,7 +56,7 @@ export function finding(g = group(), id = 1, path = 'src/main.py', line = 2, cod
   return {
     id, check_key: g.check, category: g.category, rule_id: g.rule_id, title: g.title,
     severity: g.severity, confidence: 'medium', path, start_line: line, end_line: line,
-    message: g.message, remediation: g.remediation, help_url: g.help_url,
+    message: g.message, why: g.why, remediation: g.remediation, help_url: g.help_url,
     excerpt: [{ n: line - 1, t: '# Application', f: false }, { n: line, t: code, f: true }],
     excerpt_reason: null, details: g.details, validation: 'detected', group_key: g.key,
     fingerprint: id.toString(16).padStart(64, '0'),
@@ -64,6 +66,49 @@ export function finding(g = group(), id = 1, path = 'src/main.py', line = 2, cod
 }
 
 type Finding = ReturnType<typeof finding>
+
+export function osv(id: number, name: string, version: string, fixed: string | null, severity: Severity = 'high') {
+  const advisory = `GHSA-example-${id}`
+  return finding(group({
+    key: id.toString(16).padStart(16, '0'), check: 'osv', category: 'Dependencies', severity,
+    rule_id: `osv:${advisory}`, title: 'Known vulnerability in a dependency',
+    message: `${name} ${version}: Package issue ${id}`, why: 'This version has a known problem.',
+    remediation: fixed ? `Update ${name} to ${fixed} or a later fixed version.` : 'Look for another package.',
+    help_url: `https://osv.dev/vulnerability/${advisory}`,
+    details: { package: name, version, ecosystem: 'npm', advisories: [advisory], fixed_versions: fixed ? [fixed] : [] },
+  }), id, 'package-lock.json', id, JSON.stringify({ name, version }))
+}
+
+function stepKey(f: Finding) {
+  if (f.check_key !== 'osv') return f.group_key
+  const { ecosystem, package: name } = f.details
+  return `osv ${ecosystem} ${ecosystem === 'PyPI' ? name?.toLowerCase().replace(/[-_.]+/g, '-') : name}`
+}
+
+function steps(rows: Finding[]): Step[] {
+  const groups = Map.groupBy(rows.filter(f => f.severity !== 'info'), stepKey)
+  const items = [...groups].map(([key, places]): Step => {
+    const first = places[0]!
+    const counts: Step['counts'] = {}
+    for (const f of places) counts[f.severity] = (counts[f.severity] ?? 0) + 1
+    const files = new Set(places.map(f => f.path)).size
+    const pkg = first.check_key === 'osv' ? first.details.package : null
+    const versions = pkg ? [...new Set(places.map(f => f.details.version!))].sort() : []
+    const fixes = places.flatMap(f => f.details.fixed_versions ?? [])
+    const fixed = pkg && places.every(f => f.details.fixed_versions?.length) &&
+      [...versions, ...fixes].every(v => /^\d+(\.\d+)*$/.test(v))
+      ? fixes.sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1)! : null
+    const remediation = fixed ? `Update ${pkg} to ${fixed} or a later fixed version.`
+      : pkg && places.some(f => f.remediation !== first.remediation)
+      ? 'No single version is known to fix all of these. Check each one.' : first.remediation
+    return { key, check: first.check_key, rule_id: first.rule_id, title: first.title,
+      severity: severities.find(s => counts[s])!, counts, count: places.length, files,
+      path: files === 1 ? first.path : null, package: pkg ?? null, versions, fixed, remediation, why: first.why }
+  })
+  return items.sort((a, b) => severities.indexOf(a.severity) - severities.indexOf(b.severity) ||
+    b.counts[b.severity]! - a.counts[a.severity]! || b.count - a.count || a.key.localeCompare(b.key))
+}
+
 type Options = {
   id?: number
   owner?: string
@@ -120,7 +165,8 @@ export function scan({
       if (!done && !active) return { ...empty, status: 'cancelled', reason_code: 'scan_ended', reason: 'The scan ended early.' }
       if (queued || (running && !['checking', 'finalizing'].includes(stage))) return { ...empty, status: 'pending' }
       if (safety?.blocked) return { ...empty, status: 'unavailable', reason_code: 'blocked',
-        reason: 'Not run, because the safety check found a confirmed threat.' }
+        reason: safety.critical ? 'Not run, because the safety check found a confirmed threat.'
+          : 'Not run, because this repository has more files than RepoDoctor reads.' }
       const eligible = [212, 98, 409, 1, 1, 18][i]
       const row = { ...empty, ...c, eligible }
       if (running && stage === 'checking' && i > 0) return { ...row, status: 'running' }
@@ -128,12 +174,12 @@ export function scan({
       const result = { ...row, status: finding_count ? 'findings' : 'passed', analysed: eligible,
         finding_count, duration_ms: 250 }
       if (running) return result
-      if (i === 3 && !gaps) return { ...result, status: 'not_applicable', tool_version: null,
+      if (i === 3 && !gaps && !finding_count) return { ...result, status: 'not_applicable', tool_version: null,
         eligible: 0, analysed: null, reason_code: 'nothing_to_check', reason: 'There are no dependency files.' }
       if (!gaps) return result
       if (i === 0) return { ...result, status: 'partial', analysed: 210, reason_code: 'coverage_unverified',
         reason: 'Ruff opened 210 of 212 files.', notes: ['Jupyter notebooks are not covered.'] }
-      if (i === 3) return { ...result, status: 'unavailable', analysed: null, tool_version: null,
+      if (i === 3 && !finding_count) return { ...result, status: 'unavailable', analysed: null, tool_version: null,
         reason_code: 'tool_missing', reason: 'OSV-Scanner is not installed on this computer.' }
       if (i === 4) return { ...result, status: 'failed', analysed: null,
         reason_code: 'check_failed', reason: 'The check stopped before it finished.' }
@@ -150,11 +196,17 @@ export function scan({
 }
 
 type Scan = ReturnType<typeof scan>
+function gapCount(s: Scan) {
+  return s.checks.filter(c => ['unavailable', 'partial', 'timed_out', 'failed'].includes(c.status)).length +
+    Number(!s.safety || s.safety.controls.some(c => ['limit', 'unverified'].includes(c.status) || c.reason))
+}
+
 export type State = {
   scan?: Scan
   next?: Scan
   repositories?: Scan[]
   findings?: Finding[]
+  history?: Past[]
   missing?: string[]
   offline?: boolean
 }
@@ -186,8 +238,9 @@ export async function install(page: Page, state: State = {}) {
       const items = (state.repositories ?? []).map(s => {
         const { id, owner, name } = s.repository
         const { state, branch, created_at, finished_at, severities } = s
-        const gaps = s.checks.filter(c => ['unavailable', 'partial', 'timed_out', 'failed'].includes(c.status)).length
+        const gaps = gapCount(s)
         return { id, owner, name, scan: { id: s.id, state, branch, created_at, finished_at, gaps,
+          checked: s.checks.some(c => ['passed', 'findings', 'partial'].includes(c.status)),
           severities: state === 'completed' ? severities : null } }
       })
       return send({ items })
@@ -202,7 +255,7 @@ export async function install(page: Page, state: State = {}) {
     }
     const s = state.scan
     const path = `/api/scans/${s?.id}`
-    if (!s || ![path, path + '/groups', path + '/findings', path + '/cancel'].includes(pathname))
+    if (!s || ![path, path + '/steps', path + '/history', path + '/findings', path + '/cancel'].includes(pathname))
       return send({ error: { code: 'scan_not_found', message: 'This scan does not exist. It may have been removed.' } }, 404)
     if (method === 'POST' && pathname === path + '/cancel') {
       state.scan = scan({ id: s.id, state: 'cancelled' })
@@ -210,14 +263,24 @@ export async function install(page: Page, state: State = {}) {
     }
     if (method !== 'GET') throw new Error(`Unexpected ${method} ${pathname}`)
     if (pathname === path) return send(s)
+    if (pathname === path + '/history') {
+      const current = { id: s.id, finished_at: s.finished_at!, severities: s.severities, gaps: gapCount(s) }
+      return send({ items: state.history?.slice(-12) ?? (s.state === 'completed' ? [current] : []) })
+    }
 
     const offset = Number(p.get('offset') ?? 0)
     const limit = Number(p.get('limit') ?? 50)
     if (limit < 1 || limit > 100 || offset < 0)
       return send({ error: { code: 'invalid_request', message: 'This request is not valid.' } }, 422)
     const all = state.findings ?? []
+    if (pathname === path + '/steps') {
+      const items = steps(all).filter(s => !p.has('key') || s.key === p.get('key'))
+      return send({ items: items.slice(offset, offset + limit), total: items.length,
+        filtered_total: items.reduce((n, s) => n + s.count, 0) })
+    }
     const rows = all.filter(f =>
-      (!p.get('group') || p.get('group') === f.group_key) &&
+      (!p.has('id') || p.get('id') === String(f.id)) &&
+      (!p.has('step') || p.get('step') === stepKey(f)) &&
       (!p.get('check') || p.get('check') === f.check_key) &&
       (!p.get('category') || p.get('category') === f.category) &&
       (!p.get('severity') || p.get('severity') === f.severity) &&
@@ -225,20 +288,9 @@ export async function install(page: Page, state: State = {}) {
     )
     const rank = (f: Finding) => severities.indexOf(f.severity)
     rows.sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path) || a.start_line - b.start_line || a.id - b.id)
-    if (pathname === path + '/findings')
-      return send({ items: rows.slice(offset, offset + limit).map(f => ({
-        ...f, github_url: f.github_url.replace('https://github.com/owner/name/', s.repository.url + '/'),
-      })), filtered_total: rows.length })
-
-    const groups = [...Map.groupBy(rows, f => f.group_key)].map(([key, places]) => {
-      const { title, severity, check_key, rule_id, category, message, remediation, help_url, details } = places[0]
-      return group({ key, title, severity, check: check_key, rule_id, category, message, remediation, help_url, details,
-        count: places.length, files: new Set(places.map(f => f.path)).size })
-    })
-    groups.sort((a, b) => severities.indexOf(a.severity) - severities.indexOf(b.severity) ||
-      b.count - a.count || a.title.localeCompare(b.title) || a.key.localeCompare(b.key))
-    return send({ items: groups.slice(offset, offset + limit), group_total: groups.length,
-      filtered_total: rows.length, stored_total: all.length,
+    return send({ items: rows.slice(offset, offset + limit).map(f => ({
+      ...f, github_url: f.github_url.replace('https://github.com/owner/name/', s.repository.url + '/'),
+    })), filtered_total: rows.length, stored_total: all.length,
       detected_total: Object.values(s.severities).reduce((a, b) => a + b, 0) })
   })
   return requests
