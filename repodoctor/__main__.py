@@ -1,0 +1,81 @@
+"""Start RepoDoctor: one process, one worker, this computer only."""
+
+from __future__ import annotations
+
+import logging
+import msvcrt
+import shutil
+import socket
+import sys
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+import uvicorn
+
+from . import app as web
+from .checks import ALL
+from .db import Database
+from .intake import GitHub
+from .models import Tools
+from .worker import Worker
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def find_tools() -> Tools:
+    def find(name: str) -> Path | None:
+        found = shutil.which(name)
+        if not found:
+            return None
+        path = Path(found).resolve()
+        # Scoop puts a small launcher on PATH; use the program it points to.
+        shim = path.with_suffix(".shim")
+        if shim.exists():
+            path = Path(shim.read_text("utf-8").partition('"')[2].partition('"')[0])
+        return path if path.suffix.lower() == ".exe" and path.exists() else None
+
+    here = Path(sys.executable)
+    ruff = here.with_name("ruff.exe")
+    return Tools(python=here, git=find("git"), node=find("node"), ruff=ruff if ruff.exists() else find("ruff"),
+                 gitleaks=find("gitleaks"), osv=find("osv-scanner"))
+
+
+def main() -> int:
+    # Not in the project folder (OneDrive may lock it) and not in AppData, which Windows
+    # redirects to a private copy when RepoDoctor is started from inside a packaged app.
+    data = Path.home() / ".repodoctor"
+    data.mkdir(exist_ok=True)
+    lock = open(data / "lock", "a+b")  # held until the process ends
+    try:
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        print("RepoDoctor is already running. Open http://127.0.0.1:8765", file=sys.stderr)
+        return 1
+    try:
+        listener = socket.create_server(("127.0.0.1", web.PORT))  # before the worker can start a scan
+    except OSError:
+        print(f"RepoDoctor cannot start: port {web.PORT} is not available, probably because another program uses it.",
+              file=sys.stderr)
+        return 1
+    handler = RotatingFileHandler(data / "repodoctor.log", maxBytes=1_000_000, backupCount=2, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    logging.getLogger("repodoctor").addHandler(handler)
+    logging.getLogger("repodoctor").setLevel(logging.INFO)
+
+    tools = find_tools()
+    db = Database(data / "repodoctor.sqlite3")
+    worker = Worker(db, data / "w", tools, GitHub(), [check(tools) for check in ALL])
+    app = web.create_app(db, worker, ROOT / "frontend" / "dist")
+    print(f"RepoDoctor is running at http://127.0.0.1:{web.PORT}  (Ctrl+C to stop)")
+    # access_log off: request addresses can hold search text from a repository.
+    server = uvicorn.Server(uvicorn.Config(app, access_log=False, log_level="warning"))
+    try:
+        server.run(sockets=[listener])
+    except KeyboardInterrupt:
+        pass  # Ctrl+C, after a clean stop
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

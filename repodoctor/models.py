@@ -86,15 +86,6 @@ class Inventory:
 
     def __post_init__(self) -> None:
         self.by_path = {e.path: e for e in self.entries}
-        self.folders = {""}
-        for e in self.entries:
-            parts = e.path.split("/")[:-1]
-            while parts:
-                folder = "/".join(parts)
-                if folder in self.folders:
-                    break
-                self.folders.add(folder)
-                parts.pop()
 
     def select(self, wanted: Callable[[str], bool], *, generated: bool = False) -> Eligible:
         """Files whose path is `wanted`, split into readable files and gaps."""
@@ -127,7 +118,8 @@ class RawFinding:
     context: str | None = None  # fingerprint context when it is not source lines (links, README, OSV)
     group: tuple[str, ...] = ()  # extra group_key parts (OSV package identity, README section)
     is_secret: bool = False  # the flagged lines hold a secret: withhold them everywhere
-    columns: tuple[int, int] | None = None  # secrets only: 1-based byte columns, inclusive
+    # secrets only: the text to withhold wherever it appears. Never stored, never shown in a repr.
+    values: tuple[str, ...] = field(default=(), repr=False)
 
 
 @dataclass

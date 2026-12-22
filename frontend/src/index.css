@@ -1,0 +1,150 @@
+@import "tailwindcss";
+@import "@fontsource/atkinson-hyperlegible-next/400.css";
+@import "@fontsource/atkinson-hyperlegible-next/600.css";
+@import "@fontsource/atkinson-hyperlegible-mono/400.css";
+
+:root {
+  color-scheme: light dark;
+  --page: #eef3f1;
+  --surface: #ffffff;
+  --ink: #16211d;
+  --muted: #52625b;
+  --hairline: #c9d3cf;
+  --hatch: #c9d3cf;
+  --control: #7c8b85;
+  --action: #0a6650;
+  --on-action: #ffffff;
+  --critical: #9e1239;
+  --high: #a8400b;
+  --medium: #7a5700;
+  --low: #355c78;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0f1614;
+    --surface: #17201d;
+    --ink: #e6ece9;
+    --muted: #a0afa9;
+    --hairline: #2c3834;
+    --hatch: #45544e;
+    --control: #71827b;
+    --action: #63c9ac;
+    --on-action: #0f1614;
+    --critical: #ff93a8;
+    --high: #ffa878;
+    --medium: #e6be58;
+    --low: #9cc0dc;
+  }
+}
+
+@theme inline {
+  --color-page: var(--page);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-hairline: var(--hairline);
+  --color-control: var(--control);
+  --color-action: var(--action);
+  --color-on-action: var(--on-action);
+  --color-critical: var(--critical);
+  --color-high: var(--high);
+  --color-medium: var(--medium);
+  --color-low: var(--low);
+  --font-sans: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  --font-mono: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
+  --text-verdict: 28px;
+  --text-verdict--line-height: 34px;
+  --text-code: 13px;
+  --text-code--line-height: 20px;
+}
+
+@layer base {
+  body {
+    @apply bg-page font-sans text-base text-ink;
+    font-variant-numeric: tabular-nums;
+    /* A finished scan adds lines above the reader. The scroll position must stay as it was. */
+    overflow-anchor: none;
+  }
+  :focus-visible {
+    outline: 2px solid var(--action);
+    outline-offset: 2px;
+  }
+  button,
+  summary {
+    cursor: pointer;
+  }
+  ::selection {
+    background: var(--action);
+    color: var(--on-action);
+  }
+}
+
+/* The one signature: anything that was not measured is hatched, and nothing else is. */
+@utility hatch {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--hatch) 0 1px,
+    transparent 1px 6px
+  );
+}
+
+@utility page-width {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 1040px;
+  padding-inline: 16px;
+}
+
+@utility link {
+  color: var(--action);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  &:hover {
+    text-decoration-thickness: 2px;
+  }
+}
+
+/* Quiet button: looks like a link, is at least 24px high. */
+@utility quiet {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  font-size: 14px;
+  color: var(--action);
+  text-underline-offset: 3px;
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
+/* Focus from the keyboard must not land under the sticky filter row. */
+@utility below-sticky {
+  & :is(a, button, [tabindex]) {
+    scroll-margin-top: 140px;
+  }
+}
+
+@utility field {
+  height: 36px;
+  min-width: 0;
+  border: 1px solid var(--control);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink);
+  padding-inline: 10px;
+  &::placeholder {
+    color: var(--muted);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    scroll-behavior: auto !important;
+    transition: none !important;
+    animation: none !important;
+  }
+}

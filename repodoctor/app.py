@@ -1,0 +1,226 @@
+"""HTTP routes, request guards and static files. The only module that knows FastAPI."""
+
+from __future__ import annotations
+
+import json
+import logging
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import FastAPI, Query, Request, Response
+from fastapi import Path as PathParam
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from starlette.exceptions import HTTPException
+
+from . import __version__, github_url, redact, rules, summary
+from .db import Database
+from .models import CATEGORIES, SEVERITIES, ScanError, Status, Target
+from .worker import Worker
+
+log = logging.getLogger("repodoctor")
+PORT = 8765
+HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
+    "img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+}
+Id = Annotated[int, PathParam(ge=1, le=2**62)]
+Limit = Annotated[int, Query(ge=1, le=100)]
+Offset = Annotated[int, Query(ge=0, le=1_000_000)]
+Text = Annotated[str | None, Query(max_length=200)]
+
+
+class NewScan(BaseModel):
+    url: str
+
+
+class Files(StaticFiles):
+    def lookup_path(self, path: str):
+        try:
+            return super().lookup_path(path)
+        except OSError:  # a name Windows does not allow is simply not there
+            return "", None
+
+
+def error(status: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse({"error": {"code": code, "message": message}}, status)
+
+
+def create_app(db: Database, worker: Worker, frontend: Path | None) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        worker.start()
+        yield
+        worker.stop()
+
+    app = FastAPI(
+        title="RepoDoctor", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan,
+        # Nothing leaves this computer, whatever OTEL_ variables are set.
+        telemetry={"auto_configure": False, "tracing": False, "metrics": False, "logs": False},
+    )
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        # Any website can send requests to a local server. An unknown Host means DNS rebinding, and a
+        # custom header cannot be sent cross-site without a CORS permission that we never give.
+        if request.headers.get("host") not in HOSTS:
+            return error(400, "bad_host", "Open RepoDoctor at http://127.0.0.1:8765.")
+        if request.method not in ("GET", "HEAD") and request.headers.get("x-repodoctor") != "1":
+            return error(403, "forbidden", "This request did not come from RepoDoctor.")
+        # Even a GET can start programs. Browsers say where a request comes from; other clients send nothing.
+        if request.scope["path"].startswith("/api/") and request.headers.get("sec-fetch-site", "none") not in (
+                "same-origin", "none"):
+            return error(403, "forbidden", "This request did not come from RepoDoctor.")
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            ref = uuid.uuid4().hex[:8]
+            log.error("request failed, reference %s: %s", ref, type(exc).__name__)
+            response = error(500, "internal_error", f"Something went wrong. Look for {ref} in RepoDoctor's log.")
+        response.headers.update(HEADERS)
+        return response
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(_: Request, __: RequestValidationError):
+        return error(422, "invalid_request", "This request is not valid.")  # never echo the input
+
+    @app.exception_handler(HTTPException)
+    async def http_error(_: Request, exc: HTTPException):
+        return error(exc.status_code, "not_found" if exc.status_code == 404 else "http_error",
+                     "There is nothing at this address." if exc.status_code == 404 else "This request is not allowed.")
+
+    def missing() -> JSONResponse:
+        return error(404, "scan_not_found", "This scan does not exist. It may have been removed.")
+
+    @app.post("/api/scans", status_code=202)
+    def create(body: NewScan, response: Response):
+        try:
+            target = github_url.parse(body.url)
+            if any(redact.looks_secret(p) for p in (target.owner, target.repo, target.requested_ref or "")):
+                raise ScanError("invalid_url", "This address looks like it contains a secret, so it was not saved.")
+            scan, created = db.create_scan(target, worker.checks, __version__, rules.VERSION)
+        except ScanError as exc:
+            return error(429 if exc.code == "queue_full" else 422, exc.code, exc.message)
+        worker.notify()
+        if not created:
+            response.status_code = 200
+        return describe(db, scan)
+
+    @app.get("/api/scans/{scan}")
+    def read(scan: Id):
+        return describe(db, scan) or missing()
+
+    @app.post("/api/scans/{scan}/cancel")
+    def cancel(scan: Id):
+        if db.scan(scan) is None:
+            return missing()
+        worker.cancel(scan)
+        return describe(db, scan)
+
+    @app.get("/api/scans/{scan}/groups")
+    def groups(scan: Id, limit: Limit = 50, offset: Offset = 0, check: Text = None, category: Text = None,
+               severity: Text = None, q: Text = None):
+        row = db.scan(scan)
+        if row is None:
+            return missing()
+        items, total, filtered = db.groups(scan, limit, offset, check=check, category=category,
+                                           severity=severity, q=q)
+        return {
+            "items": [{**dict(g), "details": json.loads(g["details"]), "why": rules.why(g["rule_id"], g["severity"])}
+                      for g in items],
+            "group_total": total, "filtered_total": filtered, "stored_total": db.stored(scan),
+            "detected_total": sum(json.loads(row["severities"] or "{}").values()),
+        }
+
+    @app.get("/api/scans/{scan}/findings")
+    def findings(scan: Id, limit: Limit = 50, offset: Offset = 0, group: Text = None, check: Text = None,
+                 category: Text = None, severity: Text = None, q: Text = None):
+        row = db.scan(scan)
+        if row is None:
+            return missing()
+        items, total = db.findings(scan, limit, offset, group=group, check=check, category=category,
+                                   severity=severity, q=q)
+        return {"items": [_finding(f, row) for f in items], "filtered_total": total}
+
+    @app.get("/api/repositories")
+    def repositories():
+        return {"items": [
+            {"id": r["id"], "owner": r["owner"], "name": r["name"], "scan": {
+                "id": r["scan_id"], "state": r["state"], "branch": r["branch"], "created_at": r["created_at"],
+                "finished_at": r["finished_at"], "severities": json.loads(r["severities"] or "null"), "gaps": r["gaps"],
+            }} for r in db.repositories()
+        ]}
+
+    @app.delete("/api/repositories/{repository}", status_code=204)
+    def remove(repository: Id):
+        outcome = db.delete_repository(repository)
+        if outcome == "active":
+            return error(409, "scan_active", "This repository is being scanned. Cancel the scan first.")
+        if outcome == "missing":
+            return error(404, "repository_not_found", "This repository has already been removed.")
+        if db.log_dirty:
+            worker.notify()
+        return Response(status_code=204)
+
+    @app.get("/api/status")
+    def status():
+        tools = []
+        for c in worker.checks:
+            probe = c.probe()
+            tools.append({"check": c.key, "label": c.label, "tool": c.tool, "found": probe.version is not None,
+                          "version": probe.version, "reason": probe.reason})
+        git = worker.tools.git is not None
+        tools.append({"check": None, "label": "Download", "tool": "Git", "found": git, "version": None,
+                      "reason": None if git else "Git is not installed on this computer."})
+        return {"version": __version__, "tools": tools, "categories": CATEGORIES, "severities": SEVERITIES}
+
+    if frontend and frontend.is_dir():
+        app.mount("/", Files(directory=frontend, html=True))
+    return app
+
+
+def describe(db: Database, scan: int) -> dict | None:
+    """Everything the page shows above the list of problems."""
+    row = db.scan(scan)
+    if row is None:
+        return None
+    target = Target(row["owner"], row["name"])
+    checks = [{**{k: c[k] for k in c.keys() if k not in ("scan_id", "position", "notes")},
+               "notes": json.loads(c["notes"] or "[]")} for c in db.checks(scan)]
+    severities = json.loads(row["severities"] or "{}")
+    done = row["state"] == "completed"
+    return {
+        "id": row["id"],
+        "repository": {"id": row["repository_id"], "owner": row["owner"], "name": row["name"],
+                       "url": github_url.clone_url(target).removesuffix(".git")},
+        "state": row["state"], "stage": row["stage"], "cancel_requested": bool(row["cancel_requested"]),
+        "requested_ref": row["requested_ref"], "branch": row["branch"], "commit": row["commit_sha"],
+        "created_at": row["created_at"], "started_at": row["started_at"], "finished_at": row["finished_at"],
+        "error": {"code": row["error_code"], "message": row["error_message"]} if row["error_code"] else None,
+        "comparable": None if row["comparable"] is None else bool(row["comparable"]),
+        "source_deleted": bool(row["source_deleted"]),
+        "metadata": json.loads(row["metadata"] or "null"), "inventory": json.loads(row["inventory"] or "null"),
+        "checks": checks, "severities": severities,
+        "verdict": summary.verdict(
+            [(Status(c["status"]), c["finding_count"] or 0) for c in checks], severities) if done else None,
+        "app_version": row["app_version"], "ruleset_version": row["ruleset_version"],
+    }
+
+
+def _finding(f, scan) -> dict:
+    link = None
+    if f["path"] and f["link_ok"]:
+        link = github_url.blob_url(Target(scan["owner"], scan["name"]), scan["commit_sha"], f["path"],
+                                   f["start_line"], f["end_line"])
+    hidden = ("scan_id", "severity_rank", "link_ok", "excerpt", "details", "detections")
+    return {**{k: f[k] for k in f.keys() if k not in hidden}, "github_url": link,
+            "excerpt": json.loads(f["excerpt"] or "null"), "details": json.loads(f["details"]),
+            "detections": json.loads(f["detections"])}

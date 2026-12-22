@@ -48,6 +48,23 @@ def secret(rule: str, path: str) -> tuple[str, str]:
     return "critical", "high"
 
 
+def why(rule_id: str, level: str) -> str:
+    """Why this kind of problem matters, in one sentence."""
+    tool = rule_id.partition(":")[0]
+    if tool in ("ruff", "eslint"):
+        if rule_id in ("ruff:invalid-syntax", "eslint:syntax"):
+            return "This file cannot run as it is, and the rest of it could not be checked."
+        if level == "low":
+            return "This code is unused, redundant or unclear. It makes the file harder to read and can hide a mistake."
+        return "This is likely a bug: the code can fail or do something other than intended."
+    return {
+        "gitleaks": "Anyone who can read this repository can use a real credential in it.",
+        "osv": "This version has a published security flaw. Whether it can be reached depends on how it is used.",
+        "links": "Readers who follow this link end up on an error page or in the wrong place.",
+        "readme": "People use the README to decide whether and how to use the project.",
+    }[tool]
+
+
 def cvss(score: float | None) -> str:
     if score is None:
         return "unrated"

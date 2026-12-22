@@ -1,0 +1,150 @@
+export type Status =
+  | "pending" | "running" | "passed" | "findings" | "partial" | "not_applicable"
+  | "unavailable" | "failed" | "timed_out" | "cancelled";
+export type Severity = "critical" | "high" | "unrated" | "medium" | "low" | "info";
+export type Counts = Partial<Record<Severity, number>>;
+
+export interface Check {
+  key: string;
+  category: string;
+  label: string;
+  tool: string;
+  tool_version: string | null;
+  status: Status;
+  reason: string | null;
+  eligible: number | null;
+  analysed: number | null;
+  finding_count: number | null;
+  suppressed_count: number | null;
+  duration_ms: number | null;
+  notes: string[];
+}
+
+export interface Skipped {
+  reason: string;
+  gap: boolean;
+  count: number;
+  examples: string[];
+}
+
+export interface Scan {
+  id: number;
+  repository: { id: number; owner: string; name: string; url: string };
+  state: "queued" | "running" | "completed" | "failed" | "cancelled";
+  stage: string | null;
+  cancel_requested: boolean;
+  requested_ref: string | null;
+  branch: string | null;
+  commit: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  error: { code: string; message: string } | null;
+  comparable: boolean | null;
+  source_deleted: boolean;
+  metadata: { description: string; license: string; archived: boolean } | null;
+  inventory: { files: number; languages: [string, number][]; skipped: Skipped[] } | null;
+  checks: Check[];
+  severities: Counts;
+  verdict: string | null;
+}
+
+export interface Details {
+  package?: string;
+  version?: string;
+  ecosystem?: string;
+  advisories?: string[];
+  fixed_versions?: string[];
+  [key: string]: unknown;
+}
+
+export interface Group {
+  key: string;
+  title: string;
+  severity: Severity;
+  check: string;
+  rule_id: string;
+  count: number;
+  files: number;
+  message: string;
+  why: string;
+  remediation: string;
+  help_url: string | null;
+  details: Details;
+}
+
+export interface Groups {
+  items: Group[];
+  group_total: number;
+  filtered_total: number;
+  stored_total: number;
+  detected_total: number;
+}
+
+export interface Finding {
+  id: number;
+  title: string;
+  path: string | null;
+  start_line: number | null;
+  end_line: number | null;
+  message: string;
+  confidence: string;
+  excerpt: { n: number; t: string; f: boolean }[] | null;
+  excerpt_reason: string | null;
+  github_url: string | null;
+  detections: { tool: string; version: string | null; rule: string }[];
+}
+
+export interface Repository {
+  id: number;
+  owner: string;
+  name: string;
+  scan: {
+    id: number;
+    state: Scan["state"];
+    created_at: string;
+    finished_at: string | null;
+    severities: Counts | null;
+    gaps?: number;
+  };
+}
+
+export interface Tool {
+  label: string;
+  tool: string;
+  found: boolean;
+  reason: string | null;
+}
+
+/** The server answered with an error written for the user. Anything else means it did not answer. */
+export class ApiError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) {
+    super(message);
+  }
+}
+
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const reply = await fetch(path, {
+    ...init,
+    headers: { "X-RepoDoctor": "1", ...(init.body ? { "Content-Type": "application/json" } : {}) },
+  });
+  if (reply.status === 204) return undefined as T;
+  const body = await reply.json();
+  if (!reply.ok) throw new ApiError(reply.status, body.error.code, body.error.message);
+  return body as T;
+}
+
+export const NOT_RESPONDING = "RepoDoctor is not responding. Check that it is still running.";
+
+export function errorText(error: unknown): string {
+  return error instanceof ApiError ? error.message : NOT_RESPONDING;
+}
+
+export function startScan(url: string): Promise<Scan> {
+  return api<Scan>("/api/scans", { method: "POST", body: JSON.stringify({ url }) });
+}
+
+export function addressOf(scan: Scan): string {
+  const ref = scan.requested_ref;
+  return scan.repository.url + (ref ? `/tree/${ref.split("/").map(encodeURIComponent).join("/")}` : "");
+}

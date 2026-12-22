@@ -1,0 +1,75 @@
+{
+  "results": [
+    {
+      "source": {"path": "C:/repo/package-lock.json", "type": "lockfile"},
+      "packages": [
+        {
+          "package": {"name": "minimist", "version": "1.2.0", "ecosystem": "npm"},
+          "groups": [
+            {
+              "ids": ["GHSA-vh95-rmgr-6w4m"],
+              "aliases": ["CVE-2020-7598", "GHSA-vh95-rmgr-6w4m"],
+              "max_severity": "5.6"
+            }
+          ],
+          "vulnerabilities": [
+            {
+              "id": "GHSA-vh95-rmgr-6w4m",
+              "aliases": ["CVE-2020-7598"],
+              "summary": "Prototype Pollution in minimist",
+              "affected": [
+                {
+                  "package": {"name": "minimist", "ecosystem": "npm"},
+                  "ranges": [{"events": [{"introduced": "0"}, {"fixed": "0.2.1"}], "type": "SEMVER"}]
+                },
+                {
+                  "package": {"name": "minimist", "ecosystem": "npm"},
+                  "ranges": [{"events": [{"introduced": "1.0.0"}, {"fixed": "1.2.3"}], "type": "SEMVER"}]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "source": {"path": "C:/repo/requirements/dev.txt", "type": "lockfile"},
+      "packages": [
+        {
+          "package": {"name": "requests", "version": "2.19.0", "ecosystem": "PyPI"},
+          "groups": [
+            {
+              "ids": ["PYSEC-2018-28", "GHSA-x84v-xcm2-53pg"],
+              "aliases": ["CVE-2018-18074", "GHSA-x84v-xcm2-53pg", "PYSEC-2018-28"],
+              "max_severity": "7.5"
+            }
+          ],
+          "vulnerabilities": [
+            {
+              "id": "PYSEC-2018-28",
+              "aliases": ["CVE-2018-18074", "GHSA-x84v-xcm2-53pg"],
+              "affected": [
+                {
+                  "package": {"name": "requests", "ecosystem": "PyPI"},
+                  "ranges": [{"events": [{"introduced": "0"}, {"fixed": "2.20.0"}], "type": "ECOSYSTEM"}]
+                }
+              ]
+            },
+            {
+              "id": "GHSA-x84v-xcm2-53pg",
+              "aliases": ["CVE-2018-18074", "PYSEC-2018-28"],
+              "summary": "Insufficiently Protected Credentials in Requests",
+              "affected": [
+                {
+                  "package": {"name": "requests", "ecosystem": "PyPI"},
+                  "ranges": [{"events": [{"introduced": "0"}, {"fixed": "2.20.0"}], "type": "ECOSYSTEM"}]
+                }
+              ]
+            }
+          ]
+        },
+        {"package": {"name": "flask", "version": "", "ecosystem": "PyPI"}}
+      ]
+    }
+  ]
+}

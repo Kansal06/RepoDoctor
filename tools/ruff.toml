@@ -1,0 +1,9 @@
+# Applies to every scanned repository. The repository's own Ruff settings are never read.
+target-version = "py314" # newest syntax, so new code is not reported as a syntax error
+
+[lint]
+select = ["E9", "F", "B"]
+ignore = ["B008"] # wrong for FastAPI
+
+[lint.per-file-ignores]
+"__init__.py" = ["F401"] # re-exports

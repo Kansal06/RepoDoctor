@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -27,12 +29,13 @@ class Check(Protocol):
     category: str  # one of models.CATEGORIES
     label: str  # shown in the "What was checked" table
     tool: str  # display name, "built in" for our own
+    nothing: str  # the reason shown when the repository has nothing for this check to read
 
     def __init__(self, tools: Tools) -> None: ...
 
     def eligible(self, inventory: Inventory) -> Eligible: ...
 
-    def probe(self) -> Probe: ...
+    def probe(self, cancel: process.Cancel | None = None) -> Probe: ...
 
     def run(self, ctx: Context) -> CheckResult: ...
 
@@ -87,3 +90,21 @@ def conclude(
         status, code, reason, eligible=total, analysed=analysed, findings=findings,
         suppressed=suppressed, exit_code=exit_code, notes=notes or [],
     )
+
+
+def tool_version(exe: Path | None, *args: str, name: str, cancel: process.Cancel | None = None) -> Probe:
+    """Run `exe args` in an empty folder and read a version number from its output."""
+    missing = Probe(None, "not_installed", f"{name} is not installed on this computer.")
+    if exe is None or not exe.exists():
+        return missing
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        tmp = Path(folder)
+        result = process.run(
+            [exe, *args], cwd=tmp, env=process.clean_env(tmp / "home"), out_dir=tmp / "out",
+            name="version", cancel=(cancel or process.Cancel()).within(15),
+        )
+        if result.outcome == "exited" and result.exit_code == 0:
+            found = re.search(r"\d+\.\d+(\.\d+)?", result.stdout.read_text("utf-8", "replace"))
+            if found:
+                return Probe(found[0])
+    return Probe(None, "not_working", f"{name} is installed but did not start.")
