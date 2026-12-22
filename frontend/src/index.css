@@ -3,19 +3,20 @@
 
 :root {
   color-scheme: light;
-  --page: #f5f7fc; --side: #fff; --card: #fff; --sunk: #f5f7fc; --line: #e3e8f3; --field: #8590aa;
-  --text: #131a33; --soft: #545f7d;
-  --brand: #2c5ff0; --on-brand: #fff; --brand-2: #e8eefe; --brand-t: #1f4bd0;
-  --critical: #dc3c3d; --critical-2: #fdebeb; --critical-t: #a81d1f;
-  --high: #f1763f; --high-2: #fff0e8; --high-t: #9c3f0c;
-  --medium: #f2ae16; --medium-2: #fff5d9; --medium-t: #765000;
-  --low: #5b93f5; --low-2: #e8f0fe; --low-t: #1f52b0;
-  --none: #a3adc4; --none-2: #edf0f7; --none-t: #4d5875;
-  --good: #12a150; --good-2: #e3f7ea; --good-t: #0b6b34;
-  --violet: #6a4ce2; --violet-2: #eeeafd; --violet-t: #5335cf;
+  --page: #d0d8e5; --card: #e9edf5; --sunk: #dce3ee; --line: #bdc7d9; --field: #6f7b97;
+  --text: #070c1d; --soft: #2b344e;
+  --brand: #2c5ff0; --on-brand: #fff; --brand-2: #d3dffa; --brand-t: #173cae;
+  --critical: #dc3c3d; --critical-2: #f6d3d4; --critical-t: #8a1315;
+  --high: #f1763f; --high-2: #f7dccd; --high-t: #7a2f07;
+  --medium: #f2ae16; --medium-2: #f6e3b2; --medium-t: #573b00;
+  --low: #5b93f5; --low-2: #d2e0f9; --low-t: #17418f;
+  --none: #a3adc4; --none-2: #d5dce9; --none-t: #353f5a;
+  --good: #12a150; --good-2: #c6e8d3; --good-t: #064e25;
+  --violet: #6a4ce2; --violet-2: #ddd6f7; --violet-t: #4024a8;
   --shadow: 0 1px 2px rgb(19 26 51 / .04), 0 4px 16px rgb(19 26 51 / .05);
 }
-:root[data-theme="dark"] {
+/* The menu and the main card of a page are dark in both themes, so a light page has less glare. */
+:root[data-theme="dark"], .side, .bar, .hero, .scan, .ask {
   color-scheme: dark;
   --page: #080c1c; --side: #0b1022; --card: #10172c; --sunk: #0b1122; --line: #232d4a; --field: #6d7a9c;
   --text: #f1f4fc; --soft: #a9b4d0;
@@ -33,6 +34,7 @@
 [hidden] { display: none !important; }
 html { scroll-padding-top: 20px; }
 body { background: var(--page); color: var(--text); font: 15px/24px "Geist Variable", system-ui, sans-serif; }
+:root[data-theme="light"] body { font-weight: 450; } .side, .bar, .hero, .scan, .ask { color: var(--text); font-weight: 400; } ::placeholder { color: var(--soft); opacity: 1; }
 :root[data-theme="dark"] body { background: radial-gradient(1100px 620px at 78% -8%, #1b2c78 0, transparent 70%), var(--page); background-attachment: fixed; }
 h1 { font-size: 28px; line-height: 36px; font-weight: 600; letter-spacing: -.02em; text-wrap: balance; }
 h2 { font-size: 18px; line-height: 26px; font-weight: 600; letter-spacing: -.01em; }

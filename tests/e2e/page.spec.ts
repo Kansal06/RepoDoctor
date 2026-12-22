@@ -98,7 +98,7 @@ async function checkGaps(page: Page) {
     await expect(card.getByText(label, { exact: true })).toBeVisible()
   }
   await expect(button(note, 'See why')).toBeVisible()
-  await expect(note.locator('..')).toHaveCSS('background-color', /^rgb\((255, 245, 217|53, 42, 16)\)$/)
+  await expect(note.locator('..')).toHaveCSS('background-color', /^rgb\((246, 227, 178|53, 42, 16)\)$/)
 }
 
 async function panelReady(page: Page, name: string) {
