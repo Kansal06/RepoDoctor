@@ -86,7 +86,7 @@ export function Start({ repositories, problem, sending, onScan }: {
         </form>
         <p className="soft small row" style={{ marginTop: 14, alignItems: "flex-start" }}>
           <Icon name="lock" className="s" />
-          <span>Everything runs on this computer. Only package names and versions are sent out, to osv.dev. Scan only repositories you own or trust.</span>
+          <span>Everything runs on this computer. Only package names and versions are sent out: to osv.dev, and to npm and PyPI if you use the Fix button. Scan only repositories you own or trust.</span>
         </p>
       </div>
       {missing.length > 0 && (

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api, errorText, type Finding, type Findings, type Scan, type Step } from "./api";
 import { go, goBack, plural, useQuery, withQuery } from "./lib";
+import { RepairPanel } from "./Repair";
 import { checkName, Icon, Link, SeverityPill } from "./ui";
 
 const PAGE = 50;
@@ -53,15 +54,16 @@ export function place(f: Finding, path = f.path): string {
   return path + (f.details.member ? ` > ${f.details.member}` : f.start_line ? `, line ${f.start_line}` : "");
 }
 
-/** The open step or problem, from the address. */
+/** The open step, problem or repair, from the address. */
 export function Panel({ scan }: { scan: Scan }) {
   const query = useQuery();
   const step = query.get("step");
   const finding = query.get("finding");
-  if (!step && !finding) return null;
+  const repair = query.get("fix");
+  if (!step && !finding && !repair) return null;
   return (
     <Dialog key={scan.id}>
-      {finding
+      {repair ? <RepairPanel scan={scan} /> : finding
         ? <FindingPanel key={`finding ${finding}`} scan={scan} id={finding} back={!!step} />
         : <StepPanel key={`step ${step}`} scan={scan} id={step!} />}
     </Dialog>
@@ -82,7 +84,7 @@ function Dialog({ children }: { children: ReactNode }) {
     <dialog
       ref={ref}
       aria-labelledby="panel-title"
-      onClose={() => go(withQuery({ step: null, finding: null }), true)}
+      onClose={() => go(withQuery({ step: null, finding: null, fix: null }), true)}
       onClick={(e) => {
         // The empty part of the panel is the dialog too. Only the area left of it is outside.
         if (e.target === e.currentTarget && e.clientX < e.currentTarget.getBoundingClientRect().left) e.currentTarget.close();
@@ -93,7 +95,7 @@ function Dialog({ children }: { children: ReactNode }) {
   );
 }
 
-function Frame({ left, title, sub, children }: { left?: ReactNode; title: string; sub?: string; children?: ReactNode }) {
+export function Frame({ left, title, sub, children }: { left?: ReactNode; title: string; sub?: string; children?: ReactNode }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current!.closest("dialog")!.scrollTop = 0;
@@ -116,7 +118,7 @@ function Frame({ left, title, sub, children }: { left?: ReactNode; title: string
   );
 }
 
-const Failed = ({ text }: { text: string }) => <p role="alert" className="error"><Icon name="warn" className="s" />{text}</p>;
+export const Failed = ({ text }: { text: string }) => <p role="alert" className="error"><Icon name="warn" className="s" />{text}</p>;
 
 const Fix = ({ children }: { children: ReactNode }) => (
   <div className="do"><h3><Icon name="wrench" className="s" />How to fix it</h3>{children}</div>
@@ -134,7 +136,12 @@ function StepPanel({ scan, id }: { scan: Scan; id: string }) {
   const { title, sub, fix } = describe(step);
   return (
     <Frame left={<SeverityPill severity={step.severity} />} title={title} sub={sub}>
-      <Fix><p>{fix}</p></Fix>
+      <Fix>
+        <p>{fix}</p>
+        {step.fixable && (
+          <p className="get"><Link to={withQuery({ step: null, fix: 1 })} className="btn main"><Icon name="wrench" />Let RepoDoctor fix it</Link></p>
+        )}
+      </Fix>
       <Why text={step.why} />
       <Places scan={scan} step={step} />
     </Frame>
@@ -186,7 +193,7 @@ function Places({ scan, step }: { scan: Scan; step: Step }) {
 /** Addresses come from the tools and the repository. */
 const web = (url: string | null) => (url && /^https?:\/\//i.test(url) ? url : null);
 
-function Out({ url, className, children }: { url: string | null; className: string; children: ReactNode }) {
+export function Out({ url, className, children }: { url: string | null; className: string; children: ReactNode }) {
   const safe = web(url);
   return safe && <a className={className} href={safe} target="_blank" rel="noreferrer">{children}<Icon name="out" /></a>;
 }

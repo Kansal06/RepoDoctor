@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '../../frontend/node_modules/@playwright/test'
 import { AxeBuilder } from '../../frontend/node_modules/@axe-core/playwright'
+import type { Repair, RepairResult } from '../../frontend/src/api'
 import { finding, group, install, osv, safety, scan, type State } from './api'
 
 const url = 'https://github.com/owner/name'
@@ -19,6 +20,7 @@ const search = (page: Page) => page.getByRole('searchbox', { name: 'Search probl
 const where = (page: Page) => page.getByRole('combobox', { name: 'Where' })
 const chips = (page: Page) => page.getByRole('group', { name: 'How serious' })
 const dialog = (page: Page) => page.getByRole('dialog')
+const places = (page: Page) => dialog(page).getByRole('listitem').getByRole('link')
 const code = (page: Page) => dialog(page).getByRole('region', { name: 'The code' })
 const step = (page: Page) => section(page, 'Fix these first').getByRole('link', { name: /Unused import/ })
 const query = (page: Page) => Object.fromEntries(new URL(page.url()).searchParams)
@@ -75,6 +77,25 @@ const safetyStates = {
   not_applicable: [completed([], safety(Object.fromEntries(safety().controls.map(c => [c.key, ['not_applicable']])))),
     'Not needed here', 'Not needed here', 'Not needed here', '0', '0'],
 } satisfies Record<string, [ReturnType<typeof completed>, string, string, string, string, string]>
+
+const long = 'Text before the link that is much longer than the panel is wide, so most of it is cut. '
+const repaired: RepairResult = {
+  fixed: { links: 2, osv: 13, ruff: 0 },
+  files: [
+    { path: 'packages/web/package-lock.json', changes: null, more: 0, hidden: null, packages: [
+      { name: 'vite', from: ['7.3.6'], to: ['7.3.8'] }, { name: '@scope/' + 'very-long-name-'.repeat(5), from: ['1.0.0', '2.0.0'], to: ['2.0.1'] },
+      { name: 'helper', from: [], to: ['1.0.0'] }] },
+    { path: 'README.md', packages: null, hidden: null, more: 3, changes: [
+      { line: 38, old: long + '[me](github.com/me)' + long, new: long + '[me](https://github.com/me)' + long },
+      { line: 40, old: '[line withheld: possible secret]', new: '[line withheld: possible secret]' },
+      { line: 1, old: 'import os', new: null }] },
+    { path: 'setup.py', packages: null, changes: null, more: 0, hidden: 'The secret check could not read this file, so its lines are not shown here.' },
+  ],
+  left: [{ what: 'vitest 3.2.7', path: 'packages/web/package-lock.json', count: 2,
+    why: 'The fix is in version 4.1.11. That is a big step, and it can break your code. Update it yourself and run your tests.' }],
+  new: [], notes: ['RepoDoctor did not open the web addresses it completed. Click each of them once.'], unchecked: [],
+}
+const repair = (changes: Partial<Repair>): Repair => ({ state: 'running', stage: 'download', error: null, result: null, ...changes })
 
 async function noOverflow(page: Page) {
   expect(await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('dialog[open]')]
@@ -158,6 +179,53 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await page.getByRole('link', { name: 'New scan', exact: true }).click()
         await expect(page).toHaveURL('/')
         await expect(address(page)).toBeFocused()
+      })
+
+      test('the Fix button, from the report to the changed files', async ({ page }) => {
+        const state: State = { ...report(), started: repair({}) }
+        state.scan!.fixable = true
+        const requests = await install(page, state)
+        await page.goto(reportURL)
+        await expect(step(page)).toContainText('Easy fix')
+        await main(page).getByRole('link', { name: 'Fix the easy ones' }).click()
+        await panelReady(page, 'Fix the easy problems')
+        await expect(dialog(page)).toContainText('Unused import')
+        await expect(dialog(page)).toContainText('sends nothing to GitHub')
+        await expect(dialog(page)).not.toContainText('Undefined name')
+        await inspect(page, 'fix-start')
+        expect(requests.filter(r => r.method() === 'POST')).toEqual([])
+        await button(dialog(page), 'Start fixing').click()
+        await panelReady(page, 'Fixing your project')
+        const now = dialog(page).locator('[aria-current=step]')
+        await expect(now).toContainText('Getting the code')
+        state.repair = repair({ stage: 'repair' })
+        await expect(now).toContainText('Repairing the files')
+        await expect(dialog(page).getByRole('status')).toHaveText('Repairing the files')
+        await inspect(page, 'fix-working')
+
+        state.repair = repair({ state: 'done', stage: 'recheck', result: {
+          ...repaired, new: [{ what: 'vite 7.3.8', path: 'package-lock.json', why: 'No fix is published yet.', count: 1 }], unchecked: ['ruff'] } })
+        await panelReady(page, '15 problems fixed')
+        await expect(dialog(page)).toContainText('2 in links and 13 in packages. Checked again after the change.')
+        await expect(dialog(page)).toContainText('RepoDoctor did not run it')
+        for (const text of ['1 new problem came with the changes', 'Not everything could be checked this time: Python code.', '2 problems still open', 'did not open the web addresses'])
+          await expect(dialog(page)).toContainText(text)
+        await expect(dialog(page).locator('.gap').first()).toHaveCSS('background-color', /^rgb\((246, 227, 178|53, 42, 16)\)$/)
+        const line = dialog(page).getByRole('group', { name: 'Line 38' })
+        await expect(line.locator('ins')).toHaveText('https://')
+        await expect(line).toContainText('…')
+        await expect(dialog(page).getByRole('group', { name: 'Line 40' })).toHaveText('40[line withheld: possible secret]')
+        await expect(dialog(page)).toContainText('3 more changes in the downloaded file.')
+        await expect(dialog(page).getByRole('link', { name: 'the upload page of GitHub' })).toHaveAttribute('href', url + '/upload/main')
+        await inspect(page, 'fix-done')
+        const download = page.waitForEvent('download')
+        await dialog(page).getByRole('link', { name: 'Download 3 files' }).click()
+        expect((await download).url()).toMatch(/\/api\/scans\/42\/fix\/files$/) // a download never reaches the mock server
+        await page.reload()
+        await panelReady(page, '15 problems fixed')
+        expect(requests.filter(r => r.method() === 'POST')).toHaveLength(1)
+        await button(dialog(page), 'Close').click()
+        await expect(page).toHaveURL(reportURL)
       })
 
       test('queued, cancel and retry', async ({ page }) => {
@@ -334,10 +402,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await opener.click()
         await panelReady(page, 'Unused import')
         expect(query(page)).toEqual({ scan: '42', step: group().key })
-        const places = dialog(page).getByRole('link')
-        await expect(places).toHaveCount(12)
+        await expect(places(page)).toHaveCount(12)
         await inspect(page, 'step')
-        await places.filter({ hasText: 'src/main.py, line 2' }).click()
+        await places(page).filter({ hasText: 'src/main.py, line 2' }).click()
         await panelReady(page, group().message)
         expect(query(page)).toEqual({ scan: '42', step: group().key, finding: '1' })
         await checkCode(page)
@@ -598,8 +665,8 @@ test('category totals exclude notices and package steps combine versions and adv
   await expect(fixes).not.toContainText(large.title)
   await links.first().click()
   await panelReady(page, 'Update tinypool to 1.10')
-  await expect(dialog(page).getByRole('link')).toHaveText([/Package issue 20/, /Package issue 21/])
-  await dialog(page).getByRole('link').first().click()
+  await expect(places(page)).toHaveText([/Package issue 20/, /Package issue 21/])
+  await places(page).first().click()
   await panelReady(page, 'Package issue 20')
   await expect(dialog(page)).toContainText('Fixed in 1.2')
   await expect(dialog(page)).toContainText('GHSA-example-20')
@@ -759,12 +826,11 @@ test('large report pages ten findings and loads step locations fifty at a time',
   })
   expect(pages()).toEqual([[null, '10', '0']])
   await step(page).click()
-  const places = dialog(page).getByRole('link')
-  await expect(places).toHaveCount(50)
+  await expect(places(page)).toHaveCount(50)
   await button(dialog(page), 'Show more').click()
-  await expect(places).toHaveCount(100)
-  await expect(places.nth(50)).toBeFocused()
-  await expect(places.last()).toHaveAccessibleName(/src\/main.py, line 101/)
+  await expect(places(page)).toHaveCount(100)
+  await expect(places(page).nth(50)).toBeFocused()
+  await expect(places(page).last()).toHaveAccessibleName(/src\/main.py, line 101/)
   expect(pages().slice(1)).toEqual([[group().key, '50', '0'], [group().key, '50', '50']])
 })
 
@@ -827,6 +893,41 @@ test('closed drawer is outside tab order and Escape returns focus', async ({ pag
   await page.mouse.click(750, 300)
   await expect(menu).toBeFocused()
   await expect(drawer).toHaveCount(0)
+})
+
+test('the Fix button fails, says why and can be pressed again', async ({ page }) => {
+  const state: State = { ...report(), started: repair({ state: 'failed', error: { code: 'project_changed', message: 'The project on GitHub has changed since this scan.' } }) }
+  state.scan!.fixable = true
+  const requests = await install(page, state)
+  await page.goto(reportURL)
+  await step(page).click()
+  await dialog(page).getByRole('link', { name: 'Let RepoDoctor fix it' }).click()
+  await panelReady(page, 'Fix the easy problems')
+  expect(query(page)).toEqual({ scan: '42', fix: '1' })
+  await button(dialog(page), 'Start fixing').click()
+  await panelReady(page, 'Nothing was fixed')
+  await expect(dialog(page).getByRole('alert')).toHaveText('The project on GitHub has changed since this scan.')
+  await expect(dialog(page).getByRole('link', { name: /Download/ })).toHaveCount(0)
+  state.started = repair({ state: 'done', result: { ...repaired, fixed: { links: 0 }, files: [], notes: [] } })
+  await button(dialog(page), 'Try again').click()
+  await panelReady(page, 'Nothing could be fixed')
+  await expect(dialog(page).getByRole('link', { name: /Download/ })).toHaveCount(0)
+  await expect(dialog(page)).toContainText('2 problems still open')
+  expect(requests.filter(r => r.method() === 'POST')).toHaveLength(2)
+  await page.keyboard.press('Escape')
+  await expect(page).toHaveURL(reportURL)
+})
+
+test('a report without an easy problem has no Fix button', async ({ page }) => {
+  const findings = [osv(1, 'vitest', '3.2.7', '4.1.11')]
+  await install(page, { ...completed(findings), findings })
+  await page.goto(reportURL)
+  await expect(button(page, 'See what to fix')).toBeVisible()
+  await expect(main(page).getByRole('link', { name: 'Fix the easy ones' })).toHaveCount(0)
+  await expect(main(page)).not.toContainText('Easy fix')
+  await page.goto(reportURL + '&fix=1')
+  await panelReady(page, 'Nothing to fix here')
+  await expect(button(dialog(page), 'Start fixing')).toHaveCount(0)
 })
 
 test('Scan again repeats the requested ref, encoded once', async ({ page }) => {
@@ -916,7 +1017,7 @@ test('Back in the panel leaves no address twice in the history', async ({ page }
   await install(page, report())
   await page.goto(reportURL)
   await step(page).click()
-  await dialog(page).getByRole('link').first().click()
+  await places(page).first().click()
   await button(dialog(page), 'Back').click()
   await panelReady(page, 'Unused import')
   await page.goBack()
@@ -976,7 +1077,7 @@ test('repository HTML and Markdown stay literal in report, step, finding and cod
   await panelReady(page, title)
   for (const text of [why, remediation, path]) await expect(dialog(page)).toContainText(text)
   await literal()
-  await dialog(page).getByRole('link').click()
+  await places(page).click()
   await panelReady(page, message)
   for (const text of [why, remediation, path, details.member, ...details.advisories, ...details.fixed_versions, ...details.files])
     await expect(dialog(page)).toContainText(text)
@@ -1004,7 +1105,7 @@ test('reduced motion allows pulses but no animated transforms or smooth scrollin
   await step(page).click()
   await panelReady(page, 'Unused import')
   await still()
-  await dialog(page).getByRole('link').first().click()
+  await places(page).first().click()
   await expect(code(page)).toBeVisible()
   await still()
 })

@@ -6,7 +6,7 @@ import unicodedata
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 from markdown_it import MarkdownIt
 
@@ -16,6 +16,10 @@ from . import base, child
 
 # GitHub shows these inside an issue or pull request, where ../blob/main/x is a normal link.
 _TEMPLATE = re.compile(r"(?:^|/)(?:issue_template|pull_request_template)[/.]", re.I)
+# A web address without https://. The endings of the second kind are more often something else, so they need a path.
+_WEB = re.compile(
+    r"(?:www\.)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:(com|org|net|io|dev|app|ai|co|edu|gov|info|xyz|tech|gg|rs)(?=[/?#]|$)"
+    r"|(me|in|uk|de|fr|eu|us|ca|au|nl|ch|tv|to|ly|fm|sh)(?=/))\S*", re.I)
 
 
 class _HTML(child.HTMLText):
@@ -51,20 +55,44 @@ def _slug(text, counts):
     return candidate
 
 
+def _words(text):
+    return re.findall(r"[^\W_]+", text.casefold())
+
+
+def _heading(anchor, anchors, headings):
+    """The anchor that a broken one most likely means, or None when that is not certain."""
+    same = [a for a in anchors if a.casefold() == anchor.casefold()]
+    if same:
+        return same[0] if len(same) == 1 else None
+    wanted = _words(anchor)
+    exact = [slug for slug, words in headings if words == wanted]
+    start = [slug for slug, words in headings if words[:len(wanted)] == wanted]
+    found = exact or start
+    return found[0] if wanted and len(found) == 1 else None
+
+
+def _path(path, raw, dest, real):
+    """The link to a file of which only the letter case is wrong."""
+    if len(real) != 1:
+        return None
+    link = "/" + real[0] if raw.startswith("/") else posixpath.relpath(real[0], posixpath.dirname(path) or ".")
+    return quote(link) if re.search(r"[\s()<>%#?&\\]", link) else link
+
+
 def _document(tokens):
     # A long reference destination can be reused thousands of times.
-    anchors, counts, targets = set(), {}, defaultdict(list)
+    anchors, counts, targets, headings = set(), {}, defaultdict(list), []
     for i, block in enumerate(tokens):
         if block.type == "html_block":
             parser = _HTML(anchors, targets, block.map[0] + 1)
             parser.feed(block.content)
             parser.close()
-            anchors.update(_slug(" ".join(h.split()), counts) for h in parser.headings)
+            headings += [(_slug(" ".join(h.split()), counts), _words(h)) for h in parser.headings]
         if block.type != "inline":
             continue
         if tokens[i - 1].type == "heading_open":
             text = "".join(t.content for t in block.children if t.type in ("text", "code_inline"))
-            anchors.add(_slug(text, counts))
+            headings.append((_slug(text, counts), _words(text)))
         start = block.map[0]
         line = start + 1
         source = block.content
@@ -91,7 +119,8 @@ def _document(tokens):
                         cursor = pos + len(target)
                 if target:
                     targets[target].append(location)
-    return anchors, targets
+    anchors.update(slug for slug, _ in headings)
+    return anchors, targets, headings
 
 
 def _folder(paths, name):
@@ -106,15 +135,18 @@ def analyse(root: Path, job: dict) -> dict:
     # Nothing is rendered. Preserve destinations and count even schemes unsafe for HTML.
     parser.normalizeLink = lambda url: url
     parser.validateLink = lambda url: True
-    anchors, targets = {}, {}
+    anchors, targets, headings = {}, {}, {}
     for path in job["paths"]:
         parsed = child.parse(root, path, parser)
         if parsed is not None:
-            anchors[path], targets[path] = _document(parsed)
+            anchors[path], targets[path], headings[path] = _document(parsed)
 
     tree = set(job["tree"])
     ordered = sorted(tree)
-    folded = {p.casefold() for p in tree}
+    endings = {p.rpartition(".")[2].lower() for p in tree}
+    folded = defaultdict(list)
+    for p in ordered:
+        folded[p.casefold()].append(p)
     folded_ordered = sorted(folded)
     modules = sorted(p + "/" for p in job["submodules"])
     folded_anchors = {}
@@ -144,7 +176,15 @@ def analyse(root: Path, job: dict) -> dict:
                 if index >= 0 and dest.startswith(modules[index]):
                     continue
                 case = dest.casefold() in folded or _folder(folded_ordered, dest.casefold())
-                findings.extend([path, line, target, "missing-file", case] for line in lines)
+                web = None if case else _WEB.fullmatch(url)
+                if web and (web[1] or web[2]).lower() not in endings:
+                    better = "https://" + url
+                elif better := _path(path, raw, dest, real := folded.get(dest.casefold(), [])):
+                    better += "".join(raw.partition("?")[1:])
+                    if fragment:  # without its heading it would still not lead anywhere
+                        slug = _heading(unquote(fragment), anchors.get(real[0], ()), headings.get(real[0], ()))
+                        better = slug and f"{better}#{slug}"
+                findings.extend([path, line, target, "missing-file", case, better] for line in lines)
                 continue
             anchor = unquote(fragment)
             # Browsers scroll to the start for "top", and GitHub gives the README box the id "readme".
@@ -161,7 +201,9 @@ def analyse(root: Path, job: dict) -> dict:
             if dest not in folded_anchors:
                 folded_anchors[dest] = {a.casefold() for a in anchors[dest]}
             case = anchor.casefold() in folded_anchors[dest] or short.casefold() in folded_anchors[dest]
-            findings.extend([path, line, target, "missing-anchor", case] for line in lines)
+            better = _heading(short, anchors[dest], headings[dest])
+            better = better and f"{raw}#{better}"
+            findings.extend([path, line, target, "missing-anchor", case, better] for line in lines)
         if complete:
             analysed.append(path)
     return {"analysed": analysed, "findings": findings, "external": external}
@@ -187,9 +229,10 @@ class LinksCheck(child.Builtin):
         for item in data["findings"]:
             if not isinstance(item, list):
                 raise ValueError
-            path, line, target, kind, case = item
+            path, line, target, kind, case, better = item
             if (path not in paths or type(line) is not int or line < 1 or type(case) is not bool
-                    or not isinstance(target, str) or not target or kind not in ("missing-file", "missing-anchor")):
+                    or not isinstance(target, str) or not target or kind not in ("missing-file", "missing-anchor")
+                    or not isinstance(better, str | None)):
                 raise ValueError
             rule = "links:" + kind
             if kind == "missing-file":
@@ -207,5 +250,6 @@ class LinksCheck(child.Builtin):
             findings.append(RawFinding(
                 rule, title, rules.severity(rule), "high", message, fix,
                 path=path, start_line=line, end_line=line, context=target,
+                better=better, details={"fixable": better is not None},
             ))
         return base.conclude(eligible, len(data["analysed"]), findings, notes=notes, exit_code=0)

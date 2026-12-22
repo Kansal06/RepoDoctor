@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, errorText, type Counts, type Scan, type Step } from "./api";
 import { Checks } from "./Checks";
-import { date, go, list, number, plural } from "./lib";
+import { date, go, list, number, plural, withQuery } from "./lib";
 import { Panel } from "./Panel";
 import { Problems } from "./Problems";
 import { Safety } from "./Safety";
@@ -31,8 +31,9 @@ export function Report({ scan, problem, sending, onScan }: Props) {
 
   const buttons = (
     <div className="go">
+      {scan.fixable && !bad && <Link to={withQuery({ fix: 1 })} className="btn main"><Icon name="wrench" />Fix the easy ones</Link>}
       {done && !bad && total(scan.severities) > 0 && (
-        <button type="button" className="btn main" onClick={() => show("fix")}><Icon name="wrench" />See what to fix</button>
+        <button type="button" className={`btn ${scan.fixable ? "" : "main"}`} onClick={() => show("fix")}><Icon name="docs" />See what to fix</button>
       )}
       <button type="button" className={`btn ${done ? "" : "main"}`} disabled={sending} onClick={onScan}><Icon name="refresh" />Scan again</button>
       <button type="button" className="btn plain" onClick={() => { setError(null); setRemoving(true); }}><Icon name="trash" />Delete</button>

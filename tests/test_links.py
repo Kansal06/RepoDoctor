@@ -147,13 +147,31 @@ def test_unverified_fragment_and_nesting_limit(tmp_path):
     assert (result.status, result.analysed, result.findings) == (Status.partial, 0, [])
 
 
+@pytest.mark.parametrize(("target", "better"), [
+    ("github.com/x", "https://github.com/x"), ("www.nice.in/a?b=1#c", "https://www.nice.in/a?b=1#c"),
+    ("slate.rs", "https://slate.rs"), ("nice.in", None), ("notes.txt", None), ("data.ai", None),  # the tree has another .ai file
+    ("DOCS/guide.md#Set-Up", "docs/Guide.md#set-up"), ("DOCS/guide.md#nothing", None), ("LOGO.ai?raw=true", "logo.ai?raw=true"),
+    ("example.com/docs.md", "Example.com/Docs.md"), ("a%23b.txt", "A%23B.txt"),
+    ("/docs/guide.md", "/docs/Guide.md"),
+    ("docs/Guide.md#Set-Up", "docs/Guide.md#set-up"), ("#Text-Processing", "#text-processingnlp"), ("#fun", "#funtools"),
+    ("#install", None), ("#same", None), ("#nothing", None),
+])
+def test_suggests_a_target_only_when_it_is_clear(tmp_path, target, better):
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/Guide.md").write_text("# Set up\n")
+    (tmp_path / "a.md").write_text(f"[x]({target})\n\n# Text Processing/NLP\n# Fun/Tools\n# Installation\n# Same one\n# Same two\n")
+    data = analyse(tmp_path, {"paths": ["a.md", "docs/Guide.md"], "submodules": [],
+                              "tree": ["a.md", "docs/Guide.md", "logo.ai", "Example.com/Docs.md", "A#B.txt"]})
+    assert [row[5] for row in data["findings"]] == [better]
+
+
 def test_sparse_table_and_many_identical_headings(tmp_path):
     path = tmp_path / "page.md"
     path.write_text("# Same\n" * 2000 + "\n" + "| h " * 1000 + "|\n" + "|---" * 1000 + "|\n"
                     + "| [jump](#same-1999) |\n" * 1000 + "| [bad](#same-2000) |\n")
     data = analyse(tmp_path, {"paths": [path.name], "tree": [path.name], "submodules": []})
     assert data["analysed"] == [path.name]
-    assert data["findings"] == [[path.name, 3004, "#same-2000", "missing-anchor", False]]
+    assert data["findings"] == [[path.name, 3004, "#same-2000", "missing-anchor", False, None]]
 
 
 def test_child_cancel_and_pass(tmp_path):

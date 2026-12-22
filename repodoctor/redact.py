@@ -161,7 +161,7 @@ def _assigns_secret(line: str, config_file: bool) -> tuple[bool, str | None]:
     return any(q in value for q in "\"'`"), "" if not value or value.endswith(("+", "\\")) else None
 
 
-class _File:
+class File:
     """One source file as lines, with the lines that must not be shown."""
 
     def __init__(self, root: Path, path: str, secret_lines: set[int], cleaner: Cleaner):
@@ -252,7 +252,7 @@ def _check(key, result, about, root, inventory, trusted, secret_lines, clean, ti
     kept.sort(key=lambda f: (f.path or "", f.start_line or 0, f.rule_id))  # one file open at a time
     rows: list[dict] = []
     identity: list[tuple[str, str | None, str]] = []
-    file: _File | None = None
+    file: File | None = None
     file_path: str | None = None
     for i, f in enumerate(kept):
         if i % 50 == 0:
@@ -272,7 +272,7 @@ def _check(key, result, about, root, inventory, trusted, secret_lines, clean, ti
             why = "The secret check does not read this file, so it is not known which lines are safe to show."
         else:
             if f.path != file_path:
-                file_path, file = f.path, _File(root, f.path, secret_lines.get(f.path, set()), clean)
+                file_path, file = f.path, File(root, f.path, secret_lines.get(f.path, set()), clean)
             if file.reason or start > len(file.lines):
                 why = file.reason or "The line is past the end of the file."
             else:

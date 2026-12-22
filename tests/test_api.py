@@ -126,11 +126,12 @@ def test_steps_merge_a_package(empty):
         "versions": ["0.2.0", "1.2.0"], "fixed": "1.2.6",
         "remediation": "Update minimist to 1.2.6 or a later fixed version.",
         "why": "This version has a published security flaw. Whether it can be reached depends on how it is used.",
+        "fixable": False,
     }
     assert ruff == {
         "key": "g", "check": "ruff", "rule_id": "ruff:x", "title": "t", "severity": "medium", "counts": {"medium": 2},
         "count": 2, "files": 1, "path": "a.py", "package": None, "versions": [], "fixed": None, "remediation": "Do it.",
-        "why": "This is likely a bug: the code can fail or do something other than intended.",
+        "why": "This is likely a bug: the code can fail or do something other than intended.", "fixable": False,
     }
     assert pypi["key"] != npm["key"] and pypi["path"] == "package-lock.json"
     assert empty.steps(key=npm["key"]) == {"items": [npm], "total": 1, "filtered_total": 3}

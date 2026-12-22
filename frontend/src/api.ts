@@ -67,6 +67,8 @@ export interface Scan {
   safety: Safety | null;
   severities: Counts;
   verdict: string | null;
+  /** Whether the Fix button has a repair for at least one problem. */
+  fixable: boolean;
 }
 
 export interface Details {
@@ -98,6 +100,36 @@ export interface Step {
   fixed: string | null;
   remediation: string;
   why: string;
+  fixable: boolean;
+}
+
+export interface RepairedFile {
+  path: string;
+  /** For a lockfile: the packages that have another version now. */
+  packages: { name: string; from: string[]; to: string[] }[] | null;
+  /** For any other file: the lines that changed. */
+  changes: { line: number; old: string | null; new: string | null }[] | null;
+  more: number;
+  /** Why the lines cannot be shown. */
+  hidden: string | null;
+}
+
+export interface RepairResult {
+  /** Check -> problems that are gone. */
+  fixed: Record<string, number>;
+  left: { what: string; path: string | null; why: string; count: number }[];
+  new: RepairResult["left"];
+  files: RepairedFile[];
+  notes: string[];
+  /** Checks that gave no result this time. */
+  unchecked: string[];
+}
+
+export interface Repair {
+  state: "none" | "running" | "done" | "failed";
+  stage: string | null;
+  error: { code: string; message: string } | null;
+  result: RepairResult | null;
 }
 
 /** A completed scan of the same branch, for the graph. */

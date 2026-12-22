@@ -20,6 +20,7 @@ from starlette.exceptions import HTTPException
 from . import __version__, github_url, redact, rules, summary
 from .checks import osv
 from .db import Database
+from .fix import Fixer
 from .models import CATEGORIES, SEVERITIES, ScanError, Status, Target
 from .safety import clamav
 from .worker import Worker
@@ -57,10 +58,13 @@ def error(status: int, code: str, message: str) -> JSONResponse:
 
 
 def create_app(db: Database, worker: Worker, frontend: Path | None) -> FastAPI:
+    fixer = Fixer(worker)
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         worker.start()
         yield
+        fixer.stop()
         worker.stop()
 
     app = FastAPI(
@@ -148,6 +152,37 @@ def create_app(db: Database, worker: Worker, frontend: Path | None) -> FastAPI:
         items, total, findings = db.steps(scan, limit, offset, key)
         return {"items": [_step(s) for s in items], "total": total, "filtered_total": findings}
 
+    @app.post("/api/scans/{scan}/fix", status_code=202)
+    def start_fix(scan: Id):
+        row = db.scan(scan)
+        if row is None:
+            return missing()
+        if row["state"] != "completed" or not db.fixable(scan):
+            return error(409, "nothing_to_fix", "This report has no problem that RepoDoctor can fix.")
+        try:
+            view = fixer.start(row)
+        except ScanError as exc:
+            return error(409, exc.code, exc.message)
+        if db.scan(scan) is None:  # deleted at the same moment
+            fixer.forget(row["repository_id"])
+            return missing()
+        return view
+
+    @app.get("/api/scans/{scan}/fix")
+    def read_fix(scan: Id):
+        if db.scan(scan) is None:
+            return missing()
+        job = fixer.job(scan)
+        return job.view() if job else {"state": "none", "stage": None, "error": None, "result": None}
+
+    @app.get("/api/scans/{scan}/fix/files")
+    def fixed_files(scan: Id):
+        job = fixer.job(scan) if db.scan(scan) else None
+        if not job or not job.result or not job.result["files"]:
+            return error(404, "fix_not_found", "These files are no longer kept. Press Fix again.")
+        return Response(job.archive, media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="{job.name}-fixed-files.zip"'})
+
     @app.get("/api/scans/{scan}/history")
     def history(scan: Id):
         if db.scan(scan) is None:
@@ -182,6 +217,7 @@ def create_app(db: Database, worker: Worker, frontend: Path | None) -> FastAPI:
             return error(409, "scan_active", "This repository is being scanned. Cancel the scan first.")
         if outcome == "missing":
             return error(404, "repository_not_found", "This repository has already been removed.")
+        fixer.forget(repository)
         if db.log_dirty:
             worker.notify()
         return Response(status_code=204)
@@ -233,7 +269,7 @@ def describe(db: Database, scan: int) -> dict | None:
         "source_deleted": bool(row["source_deleted"]),
         "metadata": json.loads(row["metadata"] or "null"), "inventory": json.loads(row["inventory"] or "null"),
         "checks": checks, "severities": severities, "safety": safety,
-        "verdict": verdict,
+        "verdict": verdict, "fixable": row["state"] == "completed" and db.fixable(scan),
         "app_version": row["app_version"], "ruleset_version": row["ruleset_version"],
     }
 
@@ -252,7 +288,7 @@ def _step(s: dict) -> dict:
         "package": details[0]["package"] if details else None, "versions": sorted({d["version"] for d in details}),
         "fixed": osv.common_fix(details) if details else None,
         "remediation": osv.common_remedy(details, {r for _, r in s["osv"]}) if details else s["remediation"],
-        "why": rules.why(s["rule_id"], severity),
+        "why": rules.why(s["rule_id"], severity), "fixable": bool(s["fixable"]),
     }
 
 

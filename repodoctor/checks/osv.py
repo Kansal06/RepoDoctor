@@ -570,6 +570,7 @@ def _evaluate(ctx: base.Context, inputs: _Inputs, runs) -> CheckResult:
         return CheckResult(Status.not_applicable, "no_dependencies", "No dependencies were declared.",
                            exit_code=exit_code)
     resolved = defaultdict(set)
+    read = set(packages)
     for path in inputs.locks:
         ctx.cancel.check()
         project = _project(path)
@@ -582,6 +583,7 @@ def _evaluate(ctx: base.Context, inputs: _Inputs, runs) -> CheckResult:
             reported = {(_pypi_name(name), version) for (_, name, version), _ in rows}
             if inputs.pins[path] - reported:
                 gaps.add(project)
+                read.discard(path)
         for (ecosystem, _, version), _ in rows:
             if version and ecosystem != "GIT":  # advisories for a Git commit are too sparse to prove anything
                 resolved[project].add(path.rsplit("/", 1)[-1].lower())
@@ -606,8 +608,10 @@ def _evaluate(ctx: base.Context, inputs: _Inputs, runs) -> CheckResult:
     eligible = Eligible([f"{eco}:{folder}" for folder, eco in projects], [])
     findings = list(_findings(packages))
     ctx.cancel.check()
-    return base.conclude(eligible, len(projects - gaps), findings, problem=problem,
-                         exit_code=failure.exit_code if failure else exit_code)
+    result = base.conclude(eligible, len(projects - gaps), findings, problem=problem,
+                           exit_code=failure.exit_code if failure else exit_code)
+    result.read = frozenset(read)
+    return result
 
 
 class OsvCheck:

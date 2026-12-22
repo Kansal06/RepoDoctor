@@ -83,8 +83,8 @@ export const SeverityPill = ({ severity, count }: { severity: Severity; count?: 
   return <Pill tone={tone} icon={icon}>{count === undefined ? label : `${number(count)} ${label.toLowerCase()}`}</Pill>;
 };
 
-export const SeverityPills = ({ counts }: { counts: Counts }) => (
-  <div className="pills">{SEVERITIES.filter((s) => counts[s]).map((s) => <SeverityPill key={s} severity={s} count={counts[s]} />)}</div>
+export const SeverityPills = ({ counts, children }: { counts: Counts; children?: ReactNode }) => (
+  <div className="pills">{SEVERITIES.filter((s) => counts[s]).map((s) => <SeverityPill key={s} severity={s} count={counts[s]} />)}{children}</div>
 );
 
 /** A real link that changes the address without loading the page again. */

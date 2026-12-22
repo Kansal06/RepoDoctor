@@ -10,7 +10,7 @@ from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import limits
+from . import fix, limits
 from .checks import osv
 from .models import SEVERITIES, ScanError, Target
 from .redact import SafeFinding
@@ -101,6 +101,7 @@ class Database:
             for pragma in ("journal_mode=WAL", "foreign_keys=ON", "busy_timeout=5000", "secure_delete=ON"):
                 db.execute(f"PRAGMA {pragma}")
             db.create_function("package_key", 1, osv.package_key, deterministic=True)
+            db.create_function("can_fix", 3, fix.can_try, deterministic=True)
         return db
 
     @contextmanager
@@ -303,7 +304,8 @@ class Database:
         rows = self.connection.execute(
             # With a single min() SQLite takes the bare columns from that row: the worst one, if possible with a path.
             f"SELECT *, best/2 AS worst FROM (SELECT {STEP} AS step, check_key, rule_id, title, remediation, path,"
-            " min(severity_rank*2 + (path IS NULL)) AS best, count(*) AS count, count(DISTINCT path) AS files, "
+            " min(severity_rank*2 + (path IS NULL)) AS best, count(*) AS count, count(DISTINCT path) AS files,"
+            " sum(can_fix(check_key, rule_id, details)) AS fixable, "
             + ", ".join(f"sum(severity_rank={i}) AS n{i}" for i in ranks)
             + f" FROM finding WHERE {where} GROUP BY step) ORDER BY worst, CASE worst "
             + " ".join(f"WHEN {i} THEN n{i}" for i in ranks)
@@ -319,6 +321,12 @@ class Database:
         total, findings = self.connection.execute(
             f"SELECT count(DISTINCT {STEP}), count(*) FROM finding WHERE {where}", values).fetchone()
         return list(steps.values()), total, findings
+
+    def fixable(self, scan: int) -> bool:
+        """Whether the Fix button has a repair for at least one finding."""
+        return bool(self.connection.execute(
+            "SELECT EXISTS(SELECT 1 FROM finding WHERE scan_id=? AND severity<>'info'"
+            " AND can_fix(check_key, rule_id, details))", (scan,)).fetchone()[0])
 
     def findings(self, scan: int, limit: int, offset: int, **filters) -> tuple[list[sqlite3.Row], int]:
         where, values = self._filter(scan, **filters)

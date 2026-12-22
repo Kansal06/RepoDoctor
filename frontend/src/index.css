@@ -245,3 +245,17 @@ ol.fix { list-style: none; padding: 0; } .fix .grow { min-width: 0; }
 /* Problems.tsx and Panel.tsx */
 .items h3 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } .items .main p { overflow-wrap: anywhere; } #problems .none { padding: 20px 0; } #problems:focus { outline: 0; }
 .back { margin-left: -10px; } .back svg { transform: scaleX(-1); } .pb .small { margin-top: 4px; } .inside + .btn, .inside + .error { margin-top: 12px; }
+
+/* Fix button */
+.lined { display: flex; align-items: flex-start; gap: 8px; } .lined svg { margin-top: 2px; }
+.try li { display: flex; align-items: center; gap: 12px; padding: 8px 0; font-size: 14px; line-height: 20px; } .try li + li { border-top: 1px solid var(--line); }
+.work { list-style: none; padding: 0; } .work .node .tile { transition: background .3s; }
+.get { margin: 12px 0 2px; } .todo { margin-top: 10px; padding-left: 20px; display: grid; gap: 6px; font-size: 14px; line-height: 21px; } .todo + p { margin-top: 12px; }
+.do .in { display: inline-flex; align-items: center; gap: 4px; color: var(--good-t); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; } .in svg { width: 14px; height: 14px; }
+.notes { display: grid; gap: 8px; font-size: 14px; line-height: 20px; color: var(--soft); }
+.left li { padding: 10px 0; } .left li + li { border-top: 1px solid var(--line); } .left b { font-weight: 600; }
+.changed { border: 1px solid var(--line); border-radius: 12px; margin-top: 8px; padding: 0 14px; } .changed[open] { padding-bottom: 12px; }
+.changed summary { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; list-style: none; font-weight: 600; font-size: 14px; line-height: 20px; } .changed summary::-webkit-details-marker { display: none; } .changed summary svg { transition: transform .15s; } .changed[open] summary svg { transform: rotate(90deg); }
+.moved { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; } .moved b { flex: 1 1 160px; font-weight: 500; } .moved .to { background: var(--good-2); color: var(--good-t); border-radius: 7px; padding: 1px 8px; font-weight: 600; }
+.diff { display: flex; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); } .diff p + p { margin-top: 3px; } .diff p { border-radius: 7px; padding: 3px 8px; white-space: pre-wrap; }
+.diff del, .diff ins { text-decoration: none; border-radius: 4px; padding: 1px 2px; font-weight: 700; } .diff .del { background: var(--critical-2); } .diff .ins { background: var(--good-2); } .diff del { color: var(--critical-t); text-decoration: line-through; } .diff ins { color: var(--good-t); }

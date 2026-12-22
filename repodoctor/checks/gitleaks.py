@@ -12,6 +12,7 @@ import re
 import secrets
 import tomllib
 import warnings
+from contextlib import suppress
 from functools import cache
 
 from .. import limits, process, rules, sarif
@@ -121,6 +122,8 @@ class GitleaksCheck:
             cwd=ctx.root, env=ctx.env, out_dir=ctx.scratch, name="gitleaks", cancel=ctx.cancel,
             watch=lambda: report_path.exists() and report_path.stat().st_size > limits.OUTPUT_CAP,
         )
+        with suppress(OSError):  # the Fix button runs this check twice in the same folder
+            (ctx.root / planted).unlink()
         if stopped := base.not_exited(done, total):
             return stopped
         if done.exit_code not in (0, 42):

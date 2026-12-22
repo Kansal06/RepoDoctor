@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 
 from .. import process, rules, sarif
 from ..models import CheckResult, Eligible, Inventory, Probe, RawFinding, Tools
@@ -66,6 +67,7 @@ class RuffCheck:
                 confidence="high" if r.rule_id == "invalid-syntax" else "medium",
                 message=r.message or title, remediation=_FIX.get(r.rule_id, _GENERAL),
                 path=r.path, start_line=r.start_line, end_line=r.end_line, help_url=r.rule_url,
+                details={"fixable": _removable(r.message or "")} if r.rule_id == "F401" else {},
             ))
         # The verbose log names every file Ruff opened, which is the proof of coverage.
         with open(done.stderr, encoding="utf-8", errors="replace") as log:
@@ -88,6 +90,12 @@ class RuffCheck:
 def _same(path: str) -> str:
     """One spelling per file, whatever slashes, letter case or \"./\" Ruff prints."""
     return os.path.normpath(path.strip()).casefold()
+
+
+def _removable(message: str) -> bool:
+    """Whether this unused import is of Python itself. Any other one can run code that the program needs, such as a plugin."""
+    name = re.match(r"`(\w+)", message)
+    return name is not None and name[1] in sys.stdlib_module_names - {"antigravity", "readline", "rlcompleter", "this"}
 
 
 def _title(rule_id: str, url: str | None) -> str:

@@ -41,8 +41,20 @@ def find_tools() -> Tools:
     # ClamAV for Windows has no installer that sets PATH.
     clamav = [Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "ClamAV", Path.home() / "clamav"]
     clamscan = find("clamscan") or next((p for f in clamav if (p := f / "clamscan.exe").exists()), None)
-    return Tools(python=here, git=find("git"), node=find("node"), ruff=ruff if ruff.exists() else find("ruff"),
-                 gitleaks=find("gitleaks"), osv=find("osv-scanner"), clamscan=clamscan)
+    node = find("node")
+    return Tools(python=here, git=find("git"), node=node, ruff=ruff if ruff.exists() else find("ruff"),
+                 gitleaks=find("gitleaks"), osv=find("osv-scanner"), clamscan=clamscan,
+                 npm=node and _npm(node), uv=find("uv"))
+
+
+def _npm(node: Path) -> Path | None:
+    """The npm that comes with Node.js, if it can be told to refuse packages from anywhere but the registry."""
+    home = node.with_name("node_modules") / "npm"
+    try:
+        known = (home / "node_modules/@npmcli/config/lib/definitions/definitions.js").read_text("utf-8")
+    except (OSError, ValueError):
+        return None
+    return home / "bin" / "npm-cli.js" if all(f"allow-{x}" in known for x in ("git", "remote", "file", "directory")) else None
 
 
 def main() -> int:

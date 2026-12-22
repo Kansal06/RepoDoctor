@@ -1,6 +1,6 @@
 # RepoDoctor
 
-RepoDoctor downloads one commit of a public GitHub repository to your Windows computer, looks for file bombs and malware first, runs six checks on it, and shows a report in your browser. The report lists what was checked, what could not be checked, and what was found. It does not run the repository's code or install its packages. It never says that a repository is safe: a report without problems only means that these checks found none.
+RepoDoctor downloads one commit of a public GitHub repository to your Windows computer, looks for file bombs and malware first, runs six checks on it, and shows a report in your browser. The report lists what was checked, what could not be checked, and what was found. The **Fix the easy ones** button repairs problems that have one clear answer and gives you the changed files. RepoDoctor does not run the repository's code or install its packages. It never says that a repository is safe: a report without problems only means that these checks found none.
 
 ## What you need
 
@@ -9,6 +9,7 @@ RepoDoctor downloads one commit of a public GitHub repository to your Windows co
 - Python 3.12
 - Node.js 24
 - [Scoop](https://scoop.sh), to install Gitleaks and OSV-Scanner
+- Optional: [uv](https://docs.astral.sh/uv/), so that the Fix button can repair `uv.lock` files
 - Optional: ClamAV, to recognise known malware. It needs about 600 MB of disk space and 1.3 GB of free memory during a scan.
 
 Tested with Gitleaks 8.30.1 and OSV-Scanner 2.8.0. OSV-Scanner 2.7.1 was planned, but Scoop installs the newest version, and 2.8.0 is what was tested. Scoop may give you a newer version of either tool.
@@ -69,6 +70,12 @@ Install the two scanners:
 
 ```powershell
 scoop install gitleaks osv-scanner
+```
+
+Optional, for the Fix button and `uv.lock` files:
+
+```powershell
+scoop install uv
 ```
 
 ### ClamAV (optional)
@@ -197,10 +204,27 @@ A **gap** is something that should have been checked but was not. Partly checked
 
 Each finding also has a confidence: high, medium or low. Tools make mistakes, so read the code before you change it. If a secret is real, revoke it first. Deleting it from the code is not enough, because Git history keeps it.
 
+## The Fix button
+
+**Fix the easy ones** appears when a report has a problem that RepoDoctor may be able to repair. It downloads the scanned commit again, changes a copy, and runs the same checks on the changed files. Only a problem that is then gone counts as fixed. You see every change and download a ZIP with the changed files. Nothing is written to GitHub or to your own folders.
+
+| What | How | Left for you |
+| --- | --- | --- |
+| Links in Markdown | Adds a missing `https://`, corrects the letter case of a file name, and points to the one heading that matches. Web addresses are not opened, so click them once. | Links without one clear answer |
+| `package-lock.json` | npm updates the affected packages, as far as the version ranges of the project allow. Install scripts are off. | Another major version, the old format of npm 6, packages from outside the npm registry, workspaces with unusual patterns |
+| `uv.lock` | uv finds the fixed version, and only the entries of those packages change. uv then checks the whole file. | Another major version, packages from outside PyPI, a new version that needs other packages |
+| `requirements*.txt` | Changes the number behind `==` | Files with hashes, another major version. RepoDoctor says so if it could not check that the new versions work together. |
+| Python code | Ruff's safe repairs for ten rules, such as unused imports of Python's own modules | Everything else. Other unused imports stay, because an import can also run code, such as a plugin. |
+
+Before version 1.0, a step such as 0.6 to 0.7 counts as a major version. Other lockfiles, JavaScript code, README texts and secrets are not repaired. If the project on GitHub has changed since the scan, scan again first.
+
+RepoDoctor does not run your project, so it cannot know whether everything still works. Run your tests before you use the files. The last result is kept only in memory, until you fix another project, delete this one or close RepoDoctor.
+
 ## What leaves this computer
 
 - **GitHub** receives the repository address and the branch, if you gave one, to download the commit. It also receives one request for the repository's description, visibility, license and archived flag. RepoDoctor does not send your GitHub sign-in.
 - **osv.dev** receives the names and versions of the packages in the lockfiles and requirements files.
+- **registry.npmjs.org** and **pypi.org** receive the names of packages, but only when you use the Fix button.
 
 ClamAV and the YARA rules work on this computer. Files are never uploaded. RepoDoctor sends nothing else. The setup commands download packages from their own sources. A link in a report opens another website only when you select it.
 
@@ -211,7 +235,7 @@ Everything is in `%USERPROFILE%\.repodoctor`:
 - `repodoctor.sqlite3`: the results. Two more files with this name and `-wal` or `-shm` at the end can appear next to it.
 - `repodoctor.log`: times, results of checks, error types, and for each program it started one line of JSON with the time, processor time and memory it used. It holds no file names. Up to two older log files are kept.
 - `limits.toml`: your own limits, if you create this file. See Configuration.
-- `w`: the downloaded code of the current scan, and copies of its files with neutral names for ClamAV. It is deleted when the scan ends. If that fails, RepoDoctor tries again at the next start.
+- `w`: the downloaded code of the current scan or repair, and copies of its files with neutral names for ClamAV. It is deleted when the scan ends. If that fails, RepoDoctor tries again at the next start.
 - `lock`: shows that RepoDoctor is running.
 
 Reports can contain short excerpts of the scanned code.
@@ -359,6 +383,7 @@ It uses this third-party work:
 | Geist and JetBrains Mono fonts, from Fontsource | OFL-1.1 |
 | Icons from Lucide, in `frontend/src/icons.ts` | ISC, in `frontend/src/icons.LICENSE` |
 | Gitleaks | MIT |
+| uv, optional and not part of RepoDoctor | MIT or Apache-2.0 |
 | OSV-Scanner | Apache-2.0 |
 | Ruff, ESLint, typescript-eslint | MIT |
 | TypeScript | Apache-2.0 |

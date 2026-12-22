@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Scan, Step } from "./api";
 import { number, plural, withQuery } from "./lib";
 import { describe } from "./Panel";
-import { Icon, Link, SeverityPills, total } from "./ui";
+import { Icon, Link, Pill, SeverityPills, total } from "./ui";
 
 const FIRST = 4;
 
@@ -35,7 +35,7 @@ export function Steps({ scan, steps, count, covered, error }: {
                 <div className="grow">
                   <h3 className="any">{title}</h3>
                   <p className="soft small any">{sub}</p>
-                  <SeverityPills counts={step.counts} />
+                  <SeverityPills counts={step.counts}>{step.fixable && <Pill tone="good" icon="wrench">Easy fix</Pill>}</SeverityPills>
                 </div>
                 <span className="btn"><span>How to fix</span><Icon name="right" /></span>
               </Link>

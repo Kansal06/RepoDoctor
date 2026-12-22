@@ -101,7 +101,7 @@ def _run(target, folder, tools, remote, checks, cancel, listener) -> Report:
         inventory = intake.write_workspace(git, commit.sha, root, cancel)
 
         listener.stage(Stage.checking)
-        done = _run_checks(folder, root, inventory, checks, cancel, listener)
+        done = run_checks(folder, root, inventory, checks, cancel, listener)
         gate.add_checks(safety, {c.key: (c.label, done[c.key][0]) for c in checks})
     if cancel.cancelled:
         raise process.Stopped("cancelled")
@@ -120,7 +120,7 @@ def _run(target, folder, tools, remote, checks, cancel, listener) -> Report:
     )
 
 
-def _run_checks(folder, root, inventory, checks, cancel, listener) -> dict[str, tuple[CheckResult, Probe, int]]:
+def run_checks(folder, root, inventory, checks, cancel, listener) -> dict[str, tuple[CheckResult, Probe, int]]:
     end = (cancel.deadline or time.monotonic() + limits.SCAN_DEADLINE) - limits.FINALIZE_RESERVE
     done: dict[str, tuple[CheckResult, Probe, int]] = {}
     pool = ThreadPoolExecutor(len(checks), thread_name_prefix=str(folder))

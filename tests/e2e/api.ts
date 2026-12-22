@@ -1,5 +1,5 @@
 import type { Page, Request } from '../../frontend/node_modules/@playwright/test'
-import type { Details, Past, Severity, Step } from '../../frontend/src/api'
+import type { Details, Past, Repair, Severity, Step } from '../../frontend/src/api'
 
 const version = '0.1.0'
 const commit = 'a1b2c3d4'.repeat(5)
@@ -103,7 +103,8 @@ function steps(rows: Finding[]): Step[] {
       ? 'No single version is known to fix all of these. Check each one.' : first.remediation
     return { key, check: first.check_key, rule_id: first.rule_id, title: first.title,
       severity: severities.find(s => counts[s])!, counts, count: places.length, files,
-      path: files === 1 ? first.path : null, package: pkg ?? null, versions, fixed, remediation, why: first.why }
+      path: files === 1 ? first.path : null, package: pkg ?? null, versions, fixed, remediation, why: first.why,
+      fixable: first.rule_id === 'ruff:F401' }
   })
   return items.sort((a, b) => severities.indexOf(a.severity) - severities.indexOf(b.severity) ||
     b.counts[b.severity]! - a.counts[a.severity]! || b.count - a.count || a.key.localeCompare(b.key))
@@ -121,12 +122,13 @@ type Options = {
   omitted?: number
   description?: string
   safety?: ReturnType<typeof safety> | null
+  fixable?: boolean
 }
 
 export function scan({
   id = 42, owner = 'owner', name = 'name', requested_ref = null, state = 'completed',
   stage = 'checking', gaps = false, findings = [], omitted = 0, description = 'A small example project.',
-  safety = null,
+  safety = null, fixable = false,
 }: Options = {}) {
   const done = state === 'completed'
   const queued = state === 'queued'
@@ -188,7 +190,7 @@ export function scan({
       return result
     }),
     safety,
-    severities: counts,
+    severities: counts, fixable,
     verdict: done ? verdict + (gaps ? ' 3 of 6 checks could not run and 1 was incomplete.' : '')
       + (!safety?.critical && safety?.controls.some(c => ['limit', 'unverified'].includes(c.status)) ? ' The safety check was incomplete.' : '') : null,
     app_version: version, ruleset_version: '1',
@@ -207,6 +209,9 @@ export type State = {
   repositories?: Scan[]
   findings?: Finding[]
   history?: Past[]
+  /** What the server says about the repair now, and after the button is pressed. */
+  repair?: Repair
+  started?: Repair
   missing?: string[]
   offline?: boolean
 }
@@ -255,11 +260,15 @@ export async function install(page: Page, state: State = {}) {
     }
     const s = state.scan
     const path = `/api/scans/${s?.id}`
-    if (!s || ![path, path + '/steps', path + '/history', path + '/findings', path + '/cancel'].includes(pathname))
+    if (!s || ![path, path + '/steps', path + '/history', path + '/findings', path + '/cancel', path + '/fix'].includes(pathname))
       return send({ error: { code: 'scan_not_found', message: 'This scan does not exist. It may have been removed.' } }, 404)
     if (method === 'POST' && pathname === path + '/cancel') {
       state.scan = scan({ id: s.id, state: 'cancelled' })
       return send(state.scan)
+    }
+    if (pathname === path + '/fix') {
+      if (method === 'POST') state.repair = state.started
+      return send(state.repair ?? { state: 'none', stage: null, error: null, result: null }, method === 'POST' ? 202 : 200)
     }
     if (method !== 'GET') throw new Error(`Unexpected ${method} ${pathname}`)
     if (pathname === path) return send(s)
