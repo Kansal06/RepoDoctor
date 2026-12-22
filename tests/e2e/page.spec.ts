@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '../../frontend/node_modules/@playwright/test'
 import { AxeBuilder } from '../../frontend/node_modules/@axe-core/playwright'
-import { finding, group, install, scan, type State } from './api'
+import { finding, group, install, safety, scan, type State } from './api'
 
 const url = 'https://github.com/owner/name'
 const reportURL = '/?scan=42'
@@ -30,6 +30,38 @@ function report(long = false) {
   return { scan: scan({ gaps: true, findings, ...(long && repoNames) }), findings }
 }
 
+const noClamAV = 'ClamAV is not installed on this computer. Known malware was not looked for, only suspicious patterns.'
+const safetyGroup = (key: string, severity: string, title: string, message: string, details = {}) => group({
+  key: key.repeat(16), severity, check: 'safety', category: 'Security', rule_id: `safety:rule-${key}`, title, message,
+  remediation: 'Look at this file before you open it.', help_url: '', details })
+const bomb = finding(safetyGroup('a', 'critical', 'Decompression bomb', 'This archive unpacks to more than 1 GB from 1 MB.',
+  { kind: 'threat', member: 'inner.zip > data/zeros.bin' }), 101, 'assets/bundle.zip')
+const program = finding(safetyGroup('b', 'high', 'Program with a misleading name', 'This image file is a Windows program.',
+  { kind: 'suspicious', files: ['docs/logo.png', 'docs/icon.png'] }), 102, 'docs/logo.png')
+const script = finding(safetyGroup('c', 'medium', 'Install script downloads code', 'The postinstall script downloads a file.',
+  { kind: 'suspicious' }), 103, 'package.json')
+const large = finding(safetyGroup('d', 'info', 'File larger than the limit', 'This file is 240 MB.', { kind: 'limit' }), 104, 'data/map.bin')
+
+// name: [state, overall status, file bombs, malware, critical findings, suspicious files, gaps in the section]
+const safetyStates = {
+  threat: [() => {
+    const findings = [bomb, program]
+    return { findings, scan: scan({ findings, safety: safety({ decompression: ['threat', 1], signature: ['suspicious', 1],
+      malware: ['unverified', 0, noClamAV] }, true) }) }
+  }, 'Confirmed threat', 'Confirmed threat', 'Not verified', '1', '1 finding', 1],
+  suspicious: [() => {
+    const findings = [program, script, ...report().findings]
+    return { findings, scan: scan({ findings, gaps: true, safety: safety({ malware: ['unverified', 0, noClamAV],
+      install_scripts: ['suspicious', 1], signature: ['suspicious', 1] }) }) }
+  }, 'Suspicious files found', 'Nothing found', 'Suspicious', '0', '2 findings', 0],
+  limit: [() => ({ findings: [large], scan: scan({ findings: [large], safety: safety({ file_size: ['limit', 1] }) }) }),
+    'Limit reached', 'Nothing found', 'Nothing found', '0', '0', 1],
+  unverified: [() => ({ scan: scan({ safety: safety({ malware: ['unverified', 0, noClamAV], nested_archive: ['not_applicable'] }) }) }),
+    'No threats found, not fully verified', 'Nothing found', 'Not verified', '0', '0', 2],
+  passed: [() => ({ scan: scan({ safety: safety() }) }),
+    'No threats found', 'Nothing found', 'Nothing found', '0', '0', 0],
+} satisfies Record<string, [() => State, ...(string | number)[]]>
+
 for (const colorScheme of ['light', 'dark'] as const) {
   for (const width of [320, 768, 1366]) {
     test.describe(`${colorScheme} ${width}`, () => {
@@ -38,12 +70,12 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
       async function inspect(page: Page, name: string) {
         await page.evaluate(() => document.fonts.ready)
-        if (width !== 768) {
+        if (width !== 768 || name.startsWith('safety')) {
           await page.screenshot({ path: `test-results/shots/${name}-${colorScheme}-${width}.png`, fullPage: true })
         }
         expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
           `${name} horizontal overflow`).toBe(0)
-        if (width === 1366 && ['start', 'running', 'gaps', 'details', 'dialog'].includes(name)) {
+        if (width === 1366 && ['start', 'running', 'gaps', 'details', 'dialog'].includes(name) || width === 1366 && name.startsWith('safety')) {
           const { violations } = await new AxeBuilder({ page })
             .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()
           expect.soft(violations.map(v => [v.id, v.nodes.map(n => [n.target, n.failureSummary])]), name).toEqual([])
@@ -171,6 +203,63 @@ for (const colorScheme of ['light', 'dark'] as const) {
             await expect(item).toBeInViewport({ ratio: 1 })
           }
         }
+      })
+
+      for (const [name, [state, overall, bombs, malware, critical, suspicious, gaps]] of Object.entries(safetyStates)) {
+        test(`repository safety: ${name}`, async ({ page }) => {
+          await install(page, state())
+          await page.goto(reportURL)
+          const section = page.getByRole('region', { name: 'Repository safety', exact: true })
+          await expect(section.getByRole('heading', { level: 2 })).toHaveText('Repository safety')
+          const status = section.getByTestId('safety-status')
+          await expect(status).toHaveText(overall)
+          await expect(section.getByRole('term')).toHaveText(['File bombs', 'Malware', 'Critical findings', 'Suspicious files'])
+          await expect(section.getByRole('definition')).toHaveText([bombs, malware, critical, suspicious])
+          await expect(section.locator('[data-gap]')).toHaveCount(gaps)
+          await expect(section.locator('.text-critical')).toHaveCount(name === 'threat' ? 3 : 0)
+          await expect(section.locator('.border-l-critical')).toHaveCount(name === 'threat' ? 1 : 0)
+          await expect(section.getByText('This says nothing about intent.')).toHaveCount(name === 'limit' ? 1 : 0)
+          await expect(section).not.toContainText(/\b(safe|secure|clean)\b/i)
+          if (name === 'threat') await expect(table(page).locator('[data-gap]')).toHaveText(Array(6).fill('Not checked'))
+          const problems = page.getByRole('heading', { level: 2, name: /^Problems/ })
+          if (state().findings) await expect(button(page, /\d places?/).first()).toBeVisible()
+          await inspect(page, `safety-${name}`)
+          if (width === 1366) {
+            const seen = [page.getByTestId('verdict'), section, ...await table(page).getByRole('row').all()]
+            if (state().findings) seen.push(problems)
+            for (const item of seen) await expect(item).toBeInViewport({ ratio: 1 })
+          }
+
+          const details = section.getByRole('button', { name: 'Safety details', exact: true })
+          await expect(details).toHaveAttribute('aria-expanded', 'false')
+          await details.focus()
+          await page.keyboard.press('Enter')
+          await expect(details).toHaveAttribute('aria-expanded', 'true')
+          const controls = section.getByRole('table', { name: 'Safety details', exact: true })
+          await expect(controls.getByRole('rowheader')).toHaveCount(14)
+          if (name === 'unverified') {
+            await expect(controls.getByRole('row', { name: /Malware and programs/ })).toContainText(`Not verified${noClamAV}`)
+            await expect(controls.getByRole('row', { name: /Nested archives/ })).toContainText('Does not apply')
+          }
+          await inspect(page, `safety-${name}-open`)
+          await page.keyboard.press('Enter')
+          await expect(controls).toHaveCount(0)
+        })
+      }
+
+      test('repository safety: running', async ({ page }) => {
+        const state: State = { scan: scan({ state: 'running', stage: 'safety' }) }
+        await install(page, state)
+        await page.goto(reportURL)
+        await expect(page.getByRole('status')).toHaveText('Checking repository safety.')
+        await expect(page.getByRole('heading', { name: 'Repository safety' })).toHaveCount(0)
+        await expect(table(page).getByText('Waiting', { exact: true })).toHaveCount(6)
+        await inspect(page, 'safety-running')
+        state.scan = scan({ state: 'running', safety: safety({ signature: ['suspicious', 2] }) })
+        await expect(page.getByTestId('safety-status')).toHaveText('Suspicious files found')
+        await expect(page.getByText('2 findings', { exact: true })).toBeVisible()
+        await expect(page.getByRole('link', { name: '2 findings' })).toHaveCount(0) // there is no list to go to yet
+        await inspect(page, 'safety-checking')
       })
 
       test('open details, places and excerpt', async ({ page }) => {
@@ -356,6 +445,32 @@ test('keyboard only from address to excerpt', async ({ page }) => {
   await activate(button(page, unused))
   await activate(button(page, 'src/main.py:2'))
   await expect(page.getByTestId('excerpt')).toHaveText(/^1\s*# Application\s*2\s*import os$/)
+})
+
+test('suspicious files lead to the filtered problems, and a place names the archive member', async ({ page }) => {
+  const findings = [bomb, program, ...report().findings]
+  await install(page, { findings, scan: scan({ findings, safety: safety({ decompression: ['threat', 1], signature: ['suspicious', 1] }, true) }) })
+  await page.goto(reportURL)
+  await page.getByRole('link', { name: '1 finding', exact: true }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(reportURL + '&check=safety')
+  await expect(page.getByRole('heading', { level: 2, name: 'Problems 2 of 17', exact: true })).toBeFocused()
+  const filter = page.getByRole('combobox', { name: 'Check', exact: true })
+  await expect(filter).toHaveValue('safety')
+  await expect(filter.getByRole('option')).toHaveText(['All checks', 'Repository safety', ...checkLabels])
+  await button(page, /^Critical Decompression bomb/).click()
+  await button(page, 'assets/bundle.zip > inner.zip > data/zeros.bin').click()
+  await expect(page.getByText('This archive unpacks to more than 1 GB from 1 MB.', { exact: true })).toBeVisible()
+  await button(page, /^High Program with a misleading name/).click()
+  await expect(page.getByText('docs/logo.png, docs/icon.png', { exact: true })).toBeVisible()
+})
+
+test('a scan without a safety result has no safety section or filter', async ({ page }) => {
+  await install(page, report())
+  await page.goto(reportURL)
+  await expect(button(page, unused)).toBeVisible()
+  await expect(page.getByText('Repository safety')).toHaveCount(0)
+  await expect(page.getByRole('combobox', { name: 'Check', exact: true }).getByRole('option')).toHaveText(['All checks', ...checkLabels])
 })
 
 test('filters survive refresh, apply to places, and Back restores the earlier selection', async ({ page }) => {

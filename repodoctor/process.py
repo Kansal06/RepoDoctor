@@ -6,7 +6,10 @@ resumed, so nothing it starts can outlive a timeout, a cancel or our own crash.
 
 from __future__ import annotations
 
+import json
+import logging
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -25,6 +28,9 @@ from . import limits
 
 CREATE_SUSPENDED = 0x00000004
 _POLL = 0.05
+_TICKS = 10_000_000  # Windows counts processor time in units of 100 ns
+
+log = logging.getLogger("repodoctor")
 
 
 class Cancel:
@@ -55,7 +61,7 @@ class Cancel:
 
 
 class Stopped(Exception):
-    """Work ended early. `outcome` is cancelled, timed_out, output_limit or start_failed."""
+    """Work ended early. `outcome` is any of Result.outcome except exited."""
 
     def __init__(self, outcome: str):
         super().__init__(outcome)
@@ -64,11 +70,14 @@ class Stopped(Exception):
 
 @dataclass(frozen=True)
 class Result:
-    outcome: str  # exited | timed_out | cancelled | output_limit | start_failed
+    # exited | timed_out | cancelled | output_limit | cpu_limit | memory_limit | disk_limit | start_failed
+    outcome: str
     exit_code: int | None
     duration_ms: int
     stdout: Path
     stderr: Path
+    cpu_ms: int = 0  # of all its processes and threads together
+    peak_memory: int = 0  # bytes
 
 
 def clean_env(home: Path, extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -93,24 +102,59 @@ def clean_env(home: Path, extra: dict[str, str] | None = None) -> dict[str, str]
     return env
 
 
-def _make_job():
+def _make_job(memory: int, cpu: int):
     job = win32job.CreateJobObject(None, "")
     info = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
-    info["BasicLimitInformation"]["LimitFlags"] = (
+    basic = info["BasicLimitInformation"]
+    basic["LimitFlags"] = (
         win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | win32job.JOB_OBJECT_LIMIT_JOB_MEMORY
+        | win32job.JOB_OBJECT_LIMIT_JOB_TIME | win32job.JOB_OBJECT_LIMIT_ACTIVE_PROCESS
     )
-    info["JobMemoryLimit"] = limits.JOB_MEMORY
+    basic["PerJobUserTimeLimit"] = cpu * _TICKS
+    basic["ActiveProcessLimit"] = limits.MAX_PROCESSES
+    info["JobMemoryLimit"] = memory
     win32job.SetInformationJobObject(job, win32job.JobObjectExtendedLimitInformation, info)
     return job
 
 
-def _start(argv: Sequence[str | Path], **popen) -> tuple[subprocess.Popen, object]:
+def _usage(job) -> tuple[int, int, str | None]:
+    """(processor time in ms, peak memory in bytes, the limit that was broken) from the job's own counters."""
+    info = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
+    times = win32job.QueryInformationJobObject(job, win32job.JobObjectBasicAccountingInformation)
+    # Windows counts only user time, and looks only every few seconds. So we look as well.
+    cpu = times["TotalUserTime"] + times["TotalKernelTime"]
+    peak, memory = info["PeakJobMemoryUsed"], info["JobMemoryLimit"]
+    # A refused request is added to the peak, so only a job that was refused memory is above its limit.
+    broken = (
+        "memory_limit" if peak > memory
+        else "cpu_limit" if cpu >= info["BasicLimitInformation"]["PerJobUserTimeLimit"]
+        else None
+    )
+    return cpu * 1000 // _TICKS, min(peak, memory), broken
+
+
+def _disk_low(folder: Path) -> bool:
+    try:
+        return shutil.disk_usage(folder).free < limits.MIN_FREE_DISK / 2
+    except OSError:
+        return False  # not known. The next look is in a second.
+
+
+def _log(name: str, outcome: str, code: int | None, ms: int, cpu_ms: int, peak: int) -> None:
+    """`name` is our own word for the process. Paths, arguments and output never belong here."""
+    log.info(json.dumps({
+        "event": "process", "name": name, "outcome": outcome, "exit_code": code, "duration_ms": ms,
+        "cpu_ms": cpu_ms, "peak_memory_mb": round(peak / limits.MB, 1),
+    }))
+
+
+def _start(argv: Sequence[str | Path], memory: int | None = None, cpu: int | None = None, **popen) -> tuple[subprocess.Popen, object]:
     args = [str(a) for a in argv]
     if not os.path.isabs(args[0]) or not args[0].lower().endswith(".exe"):
         raise ValueError("programs are started by absolute path to an .exe")
     job = proc = None
     try:
-        job = _make_job()
+        job = _make_job(memory or limits.JOB_MEMORY, cpu or limits.MAX_CPU)
         proc = subprocess.Popen(
             args, shell=False, creationflags=CREATE_SUSPENDED | win32con.CREATE_NO_WINDOW, **popen
         )
@@ -153,8 +197,10 @@ def run(
     cancel: Cancel,
     stdin: bytes | None = None,
     watch: Callable[[], bool] | None = None,
+    memory: int | None = None,
+    cpu: int | None = None,
 ) -> Result:
-    """Run a program to the end with its output in files.
+    """Run a program to the end with its output in files. `memory` is in bytes, `cpu` in seconds.
 
     `watch` is polled about once a second; returning True stops the process as output_limit.
     """
@@ -162,8 +208,8 @@ def run(
     out, err = out_dir / f"{name}.out", out_dir / f"{name}.err"
     started = time.monotonic()
 
-    def result(outcome: str, code: int | None = None) -> Result:
-        return Result(outcome, code, int((time.monotonic() - started) * 1000), out, err)
+    def result(outcome: str, code: int | None = None, cpu_ms: int = 0, peak: int = 0) -> Result:
+        return Result(outcome, code, int((time.monotonic() - started) * 1000), out, err, cpu_ms, peak)
 
     # Input goes through a file as well, so a child that never reads cannot block us.
     in_path = out_dir / f"{name}.in"
@@ -172,18 +218,18 @@ def run(
         if early := cancel.outcome():
             return result(early)
         try:
-            proc, job = _start(argv, cwd=str(cwd), env=env, stdin=fin, stdout=fout, stderr=ferr)
+            proc, job = _start(argv, memory, cpu, cwd=str(cwd), env=env, stdin=fin, stdout=fout, stderr=ferr)
         except Stopped as stop:
             return result(stop.outcome)
         outcome, next_watch = None, 0.0
         try:
             while proc.poll() is None:
-                outcome = cancel.outcome()
+                outcome = cancel.outcome() or _usage(job)[2]
                 if not outcome and max(out.stat().st_size, err.stat().st_size) > limits.OUTPUT_CAP:
                     outcome = "output_limit"
-                if not outcome and watch and time.monotonic() >= next_watch:
+                if not outcome and time.monotonic() >= next_watch:
                     next_watch = time.monotonic() + 1
-                    outcome = "output_limit" if watch() else None
+                    outcome = "output_limit" if watch and watch() else "disk_limit" if _disk_low(out_dir) else None
                 if outcome:
                     break
                 try:
@@ -191,18 +237,22 @@ def run(
                 except subprocess.TimeoutExpired:
                     pass
             code = proc.returncode
+            cpu_ms, peak, broken = _usage(job)
         finally:
             _end(proc, job)
+    outcome = outcome or broken
     if outcome is None and max(out.stat().st_size, err.stat().st_size) > limits.OUTPUT_CAP:
         outcome = "output_limit"
-    return result(outcome or "exited", None if outcome else code)
+    done = result(outcome or "exited", None if outcome else code, cpu_ms, peak)
+    _log(name, done.outcome, done.exit_code, done.duration_ms, cpu_ms, peak)
+    return done
 
 
 class Stream:
     """Piped stdin and stdout for Git plumbing. Reads end early if the job is killed."""
 
-    def __init__(self, proc: subprocess.Popen, cancel: Cancel):
-        self._proc, self._cancel = proc, cancel
+    def __init__(self, proc: subprocess.Popen, job, cancel: Cancel):
+        self._proc, self._job, self._cancel = proc, job, cancel
         self.stdout, self.stderr = proc.stdout, bytearray()
         self.stopped: str | None = None
 
@@ -211,19 +261,22 @@ class Stream:
             self._proc.stdin.write(data)
             self._proc.stdin.flush()
         except OSError:
-            self.check()
+            self._ended()
             raise
 
     def read_exact(self, size: int) -> bytes:
         data = self.stdout.read(size)
         self.check()
         if len(data) != size:
+            self._ended()
             raise EOFError("the process ended early")
         return data
 
     def readline(self, limit: int) -> bytes:
         line = self.stdout.readline(limit)
         self.check()
+        if not line:
+            self._ended()
         return line
 
     def check(self) -> None:
@@ -231,15 +284,23 @@ class Stream:
             raise Stopped(self.stopped)
         self._cancel.check()
 
+    def _ended(self) -> None:
+        """The process stopped talking. A broken limit explains that better than a bad exit code."""
+        self.check()
+        if broken := _usage(self._job)[2]:
+            raise Stopped(broken)
+
     def finish(self) -> int:
         """Close stdin and return the exit code."""
         self._proc.stdin.close()
         while True:
             self.check()
             try:
-                return self._proc.wait(_POLL)
+                code = self._proc.wait(_POLL)
             except subprocess.TimeoutExpired:
-                pass
+                continue
+            self._ended()
+            return code
 
 
 @contextmanager
@@ -247,11 +308,12 @@ def stream(
     argv: Sequence[str | Path], *, cwd: Path, env: dict[str, str], cancel: Cancel
 ) -> Iterator[Stream]:
     cancel.check()
+    started = time.monotonic()
     proc, job = _start(
         argv, cwd=str(cwd), env=env,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=1 << 16,
     )
-    s = Stream(proc, cancel)
+    s = Stream(proc, job, cancel)
     done = threading.Event()
 
     def drain() -> None:
@@ -261,8 +323,13 @@ def stream(
 
     def guard() -> None:
         # A blocked pipe read cannot be interrupted, so kill the job and let the read hit EOF.
+        next_look = 0.0
         while not done.wait(_POLL):
-            if out := cancel.outcome():
+            out = cancel.outcome() or _usage(job)[2]
+            if not out and time.monotonic() >= next_look:
+                next_look = time.monotonic() + 1
+                out = "disk_limit" if _disk_low(cwd) else None
+            if out:
                 s.stopped = out
                 try:
                     win32job.TerminateJobObject(job, 1)
@@ -271,15 +338,23 @@ def stream(
                 return
 
     threads = [threading.Thread(target=t, daemon=True) for t in (drain, guard)]
-    for t in threads:
-        t.start()
     try:
+        for t in threads:
+            t.start()
         yield s
     finally:
         done.set()
-        threads[1].join()
+        if threads[1].is_alive():
+            threads[1].join()
+        cpu_ms, peak, broken = _usage(job)
+        code = proc.poll()
+        # "closed": the caller had read enough, or gave up, before the program ended.
+        outcome = s.stopped or broken or ("exited" if code is not None else cancel.outcome() or "closed")
         _end(proc, job)
-        threads[0].join(limits.KILL_WAIT)
+        _log(Path(argv[0]).stem, outcome, code if outcome == "exited" else None,
+             int((time.monotonic() - started) * 1000), cpu_ms, peak)
+        if threads[0].is_alive():
+            threads[0].join(limits.KILL_WAIT)
         for pipe in (proc.stdin, proc.stdout, proc.stderr):
             try:
                 pipe.close()

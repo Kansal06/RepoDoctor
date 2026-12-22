@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-VERSION = "1"
+VERSION = "2"
 
 # Unused or redundant code. Every other Ruff or ESLint rule we enable is a likely bug: medium.
 _LOW_RUFF = {
@@ -48,9 +48,19 @@ def secret(rule: str, path: str) -> tuple[str, str]:
     return "critical", "high"
 
 
+def safety(kind: str, strong: bool) -> str:
+    """Severity of a result of the safety gate. A size limit is information, not a problem."""
+    return {"threat": "critical", "suspicious": "high" if strong else "medium", "limit": "info"}[kind]
+
+
 def why(rule_id: str, level: str) -> str:
     """Why this kind of problem matters, in one sentence."""
     tool = rule_id.partition(":")[0]
+    if tool == "safety":
+        return {
+            "critical": "This was measured, or it matches a malware signature. Do not open this file before you have checked it.",
+            "info": "RepoDoctor reached one of its limits here, so it did not read everything. This says nothing about intent.",
+        }.get(level, "This often has an innocent reason. Check it before you use the repository.")
     if tool in ("ruff", "eslint"):
         if rule_id in ("ruff:invalid-syntax", "eslint:syntax"):
             return "This file cannot run as it is, and the rest of it could not be checked."

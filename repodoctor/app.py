@@ -20,6 +20,7 @@ from starlette.exceptions import HTTPException
 from . import __version__, github_url, redact, rules, summary
 from .db import Database
 from .models import CATEGORIES, SEVERITIES, ScanError, Status, Target
+from .safety import clamav
 from .worker import Worker
 
 log = logging.getLogger("repodoctor")
@@ -180,6 +181,9 @@ def create_app(db: Database, worker: Worker, frontend: Path | None) -> FastAPI:
         git = worker.tools.git is not None
         tools.append({"check": None, "label": "Download", "tool": "Git", "found": git, "version": None,
                       "reason": None if git else "Git is not installed on this computer."})
+        virus = clamav.probe(worker.tools.clamscan)
+        tools.append({"check": None, "label": "Known malware", "tool": "ClamAV", "found": virus.reason is None,
+                      "version": virus.version, "reason": virus.reason})
         return {"version": __version__, "tools": tools, "categories": CATEGORIES, "severities": SEVERITIES}
 
     if frontend and frontend.is_dir():
@@ -196,7 +200,12 @@ def describe(db: Database, scan: int) -> dict | None:
     checks = [{**{k: c[k] for k in c.keys() if k not in ("scan_id", "position", "notes")},
                "notes": json.loads(c["notes"] or "[]")} for c in db.checks(scan)]
     severities = json.loads(row["severities"] or "{}")
-    done = row["state"] == "completed"
+    safety = json.loads(row["safety"] or "null")
+    verdict = None
+    if row["state"] == "completed":
+        verdict = summary.verdict([(Status(c["status"]), c["finding_count"] or 0) for c in checks], severities, safety)
+        if safety is None:
+            verdict += " This report is from before the safety check existed. Scan again to add it."
     return {
         "id": row["id"],
         "repository": {"id": row["repository_id"], "owner": row["owner"], "name": row["name"],
@@ -208,9 +217,8 @@ def describe(db: Database, scan: int) -> dict | None:
         "comparable": None if row["comparable"] is None else bool(row["comparable"]),
         "source_deleted": bool(row["source_deleted"]),
         "metadata": json.loads(row["metadata"] or "null"), "inventory": json.loads(row["inventory"] or "null"),
-        "checks": checks, "severities": severities,
-        "verdict": summary.verdict(
-            [(Status(c["status"]), c["finding_count"] or 0) for c in checks], severities) if done else None,
+        "checks": checks, "severities": severities, "safety": safety,
+        "verdict": verdict,
         "app_version": row["app_version"], "ruleset_version": row["ruleset_version"],
     }
 

@@ -1,9 +1,13 @@
 import os
+import random
 import shlex
+import subprocess
+import time
 import tracemalloc
 
 import pytest
-from conftest import EXEC, FILE, LINK, SUBMODULE
+import win32process
+from conftest import EXEC, FILE, LINK, SUBMODULE, Repo
 
 from repodoctor import intake, limits, process
 from repodoctor.models import Commit, FileEntry, ScanError
@@ -260,3 +264,43 @@ def test_missing_default_branch_is_not_an_empty_repository(repo, unpack, ref, me
     with pytest.raises(ScanError) as error:
         unpack(ref)
     assert error.value.code == "branch_not_found" and error.value.message.startswith(message)
+
+
+def test_download_stays_in_one_pack(repo, unpack, tmp_path):
+    """Without the settings Git writes one file for each object of a small download."""
+    repo.commit({f"d{i}/f": b"%d" % i for i in range(20)})
+    unpack()
+    made = [f.suffix for f in (tmp_path / "g" / "git" / "objects").rglob("*") if f.is_file()]
+    assert sorted(made) == [".idx", ".pack", ".rev"]
+
+
+@pytest.mark.parametrize(("kind", "most"), [("zeros", 5), ("differences", 14)])
+def test_download_uses_little_memory(repo, tools, tmp_path, kind, most):
+    """8 MB of zeros need 10 MB without the settings, and a chain of 20 differences of 2 MB needs 40 MB."""
+    git = intake.Git(tools.git, tmp_path / "g", "file")
+    if kind == "zeros":
+        blobs = [bytes(8 * limits.MB)]
+    else:
+        blobs = [random.Random(0).randbytes(2 * limits.MB)]
+        for i in range(1, 20):  # each one is closest to the one before
+            change = b"".join(random.Random(i * 100 + k).randbytes(64) + blobs[-1][k * 1000 + 64:(k + 1) * 1000]
+                              for k in range(i * 40, i * 40 + 40))
+            blobs.append((blobs[-1][:i * 40_000] + change + blobs[-1][(i + 1) * 40_000:])[:-100])
+    pack = tmp_path / "in.pack"
+    with open(pack, "wb") as f:
+        subprocess.run([tools.git, "--git-dir", repo.path, "pack-objects", "--stdout", "-q", "--window=2"], stdout=f,
+                       input="\n".join(repo.object("blob", b) for b in blobs).encode(), check=True)
+    with open(pack, "rb") as f:
+        proc = subprocess.Popen([*git.base, "--git-dir", Repo(tmp_path / "new.git").path, "index-pack", "--stdin"], stdin=f,
+                                stdout=subprocess.DEVNULL, env=git.env)
+        assert proc.wait(60) == 0
+    assert win32process.GetProcessMemoryInfo(int(proc._handle))["PeakPagefileUsage"] < most * limits.MB
+
+
+def test_thousands_of_equal_names_stay_fast(repo, unpack):
+    blob = repo.object("blob", b"x")
+    repo.commit_tree(repo.tree([(FILE, b"a", blob)] * 20_000))
+    started = time.monotonic()
+    _, inventory, _ = unpack()
+    assert time.monotonic() - started < 15
+    assert len(inventory.entries) == 20_000 and max(len(e.path) for e in inventory.entries) < 10

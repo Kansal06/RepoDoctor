@@ -13,12 +13,34 @@ const checks = [
   ['links', 'Links', 'built in', '4.0.0', categories[3]],
 ].map(([key, label, tool, tool_version, category]) => ({ key, label, tool, tool_version, category }))
 
+const controls = [
+  ['decompression', 'Decompression bombs', 'bombs'], ['nested_archive', 'Nested archives', 'bombs'],
+  ['xml', 'XML bombs', 'bombs'], ['folders', 'Recursive folders', 'bombs'], ['sparse', 'Sparse files', 'bombs'],
+  ['malware', 'Malware and programs', 'malware'], ['install_scripts', 'Install scripts', 'malware'],
+  ['signature', 'File type mismatch', 'files'], ['archive_paths', 'Unsafe archive paths', 'files'],
+  ['symlinks', 'Unsafe symbolic links', 'files'], ['file_size', 'Oversized files', 'limits'],
+  ['file_count', 'Number of files', 'limits'], ['git_objects', 'Large Git objects', 'limits'],
+  ['resources', 'Resource use', 'limits'],
+]
+const worst = ['threat', 'suspicious', 'limit', 'unverified', 'passed', 'not_applicable']
+
+/** All 14 controls passed, apart from the ones given as [status, findings, reason]. */
+export function safety(results: Record<string, [status: string, count?: number, reason?: string]> = {}, blocked = false) {
+  const rows = controls.map(([key, label, group]) => {
+    const [status, count = 0, reason = null] = results[key] ?? ['passed']
+    return { key, label, group, status, count, checked: status === 'passed' ? 412 : null, reason }
+  })
+  const sum = (kind: string) => rows.reduce((n, c) => n + (c.status === kind ? c.count : 0), 0)
+  return { status: worst.find(s => rows.some(c => c.status === s))!, blocked, critical: sum('threat'), suspicious: sum('suspicious'),
+    controls: rows, usage: { duration_ms: 900, cpu_ms: 700, peak_memory: 90_000_000 } }
+}
+
 const unused = {
   key: '1'.repeat(16), title: 'Unused import', severity: 'low', check: 'ruff', rule_id: 'ruff:F401',
   category: categories[0], count: 1, files: 1, message: 'The os module is imported but unused.',
   why: 'This code has no effect. It makes the file harder to read and can hide a mistake.',
   remediation: 'Remove the import, or use it.', help_url: 'https://docs.astral.sh/ruff/rules/unused-import/',
-  details: {},
+  details: {} as Record<string, string>,
 }
 
 export function group(overrides: Partial<typeof unused> = {}) {
@@ -28,7 +50,7 @@ export function group(overrides: Partial<typeof unused> = {}) {
 }
 
 export function finding(g = group(), id = 1, path = 'src/main.py', line = 2, code = 'import os') {
-  const check = checks.find(c => c.key === g.check)!
+  const check = checks.find(c => c.key === g.check) ?? { tool: 'built in', tool_version: null }
   return {
     id, check_key: g.check, category: g.category, rule_id: g.rule_id, title: g.title,
     severity: g.severity, confidence: 'medium', path, start_line: line, end_line: line,
@@ -48,16 +70,18 @@ type Options = {
   name?: string
   requested_ref?: string | null
   state?: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
-  stage?: 'resolving' | 'fetching' | 'inventory' | 'checking' | 'finalizing'
+  stage?: 'resolving' | 'fetching' | 'safety' | 'inventory' | 'checking' | 'finalizing'
   gaps?: boolean
   findings?: Finding[]
   omitted?: number
   description?: string
+  safety?: ReturnType<typeof safety> | null
 }
 
 export function scan({
   id = 42, owner = 'owner', name = 'name', requested_ref = null, state = 'completed',
   stage = 'checking', gaps = false, findings = [], omitted = 0, description = 'A small example project.',
+  safety = null,
 }: Options = {}) {
   const done = state === 'completed'
   const queued = state === 'queued'
@@ -68,8 +92,11 @@ export function scan({
   for (const f of findings) counts[f.severity] = (counts[f.severity] ?? 0) + 1
   if (omitted) counts.low = (counts.low ?? 0) + omitted
   const total = findings.length + omitted
-  const verdict = total
-    ? `${total} ${total === 1 ? 'problem' : 'problems'} found, none critical or high.`
+  const problems = total - (counts.info ?? 0)
+  const verdict = safety?.critical ? `${safety.critical} confirmed threat found. The other checks were not run.`
+    : counts.high ? `${counts.high} high problem found.`
+    : problems
+    ? `${problems} ${problems === 1 ? 'problem' : 'problems'} found, none critical or high.`
     : gaps ? 'No problems found in what was checked. Checking was incomplete.'
       : 'No problems found by the 5 checks that apply. These checks cannot prove the code is free of defects.'
   const created_at = '2026-12-22T08:35:00.000+00:00'
@@ -92,6 +119,8 @@ export function scan({
         analysed: null, finding_count: null, suppressed_count: null, exit_code: null, duration_ms: null, notes: [] }
       if (!done && !active) return { ...empty, status: 'cancelled', reason_code: 'scan_ended', reason: 'The scan ended early.' }
       if (queued || (running && !['checking', 'finalizing'].includes(stage))) return { ...empty, status: 'pending' }
+      if (safety?.blocked) return { ...empty, status: 'unavailable', reason_code: 'blocked',
+        reason: 'Not run, because the safety check found a confirmed threat.' }
       const eligible = [212, 98, 409, 1, 1, 18][i]
       const row = { ...empty, ...c, eligible }
       if (running && stage === 'checking' && i > 0) return { ...row, status: 'running' }
@@ -112,8 +141,10 @@ export function scan({
         reason_code: 'timed_out', reason: 'It took too long and was stopped.' }
       return result
     }),
+    safety,
     severities: counts,
-    verdict: done ? verdict + (gaps ? ' 3 of 6 checks could not run and 1 was incomplete.' : '') : null,
+    verdict: done ? verdict + (gaps ? ' 3 of 6 checks could not run and 1 was incomplete.' : '')
+      + (!safety?.critical && safety?.controls.some(c => ['limit', 'unverified'].includes(c.status)) ? ' The safety check was incomplete.' : '') : null,
     app_version: version, ruleset_version: '1',
   }
 }

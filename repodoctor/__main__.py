@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import msvcrt
+import os
 import shutil
 import socket
 import sys
@@ -13,6 +14,7 @@ from pathlib import Path
 import uvicorn
 
 from . import app as web
+from . import config
 from .checks import ALL
 from .db import Database
 from .intake import GitHub
@@ -36,8 +38,11 @@ def find_tools() -> Tools:
 
     here = Path(sys.executable)
     ruff = here.with_name("ruff.exe")
+    # ClamAV for Windows has no installer that sets PATH.
+    clamav = [Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "ClamAV", Path.home() / "clamav"]
+    clamscan = find("clamscan") or next((p for f in clamav if (p := f / "clamscan.exe").exists()), None)
     return Tools(python=here, git=find("git"), node=find("node"), ruff=ruff if ruff.exists() else find("ruff"),
-                 gitleaks=find("gitleaks"), osv=find("osv-scanner"))
+                 gitleaks=find("gitleaks"), osv=find("osv-scanner"), clamscan=clamscan)
 
 
 def main() -> int:
@@ -51,6 +56,11 @@ def main() -> int:
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
     except OSError:
         print("RepoDoctor is already running. Open http://127.0.0.1:8765", file=sys.stderr)
+        return 1
+    try:
+        config.load(data / "limits.toml")  # before anything uses a limit
+    except config.Invalid as exc:
+        print(f"RepoDoctor cannot start: {exc}", file=sys.stderr)
         return 1
     try:
         listener = socket.create_server(("127.0.0.1", web.PORT))  # before the worker can start a scan

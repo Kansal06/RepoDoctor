@@ -27,6 +27,23 @@ export interface Skipped {
   examples: string[];
 }
 
+export type SafetyStatus = "threat" | "suspicious" | "limit" | "unverified" | "passed" | "not_applicable";
+
+export interface Safety {
+  status: SafetyStatus;
+  blocked: boolean;
+  critical: number;
+  suspicious: number;
+  controls: {
+    key: string;
+    label: string;
+    group: "bombs" | "malware" | "files" | "limits";
+    status: SafetyStatus;
+    count: number;
+    reason: string | null;
+  }[];
+}
+
 export interface Scan {
   id: number;
   repository: { id: number; owner: string; name: string; url: string };
@@ -45,6 +62,7 @@ export interface Scan {
   metadata: { description: string; license: string; archived: boolean } | null;
   inventory: { files: number; languages: [string, number][]; skipped: Skipped[] } | null;
   checks: Check[];
+  safety: Safety | null;
   severities: Counts;
   verdict: string | null;
 }
@@ -55,6 +73,8 @@ export interface Details {
   ecosystem?: string;
   advisories?: string[];
   fixed_versions?: string[];
+  member?: string;
+  files?: string[];
   [key: string]: unknown;
 }
 
@@ -92,6 +112,7 @@ export interface Finding {
   excerpt: { n: number; t: string; f: boolean }[] | null;
   excerpt_reason: string | null;
   github_url: string | null;
+  details: Details;
   detections: { tool: string; version: string | null; rule: string }[];
 }
 

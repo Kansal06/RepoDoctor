@@ -20,8 +20,22 @@ RESOLVE_TIMEOUT = 20
 FETCH_TIMEOUT = 150
 METADATA_TIMEOUT = 8
 
+# Safety gate
+SAFETY_MAX_FILE = 50 * MB  # a larger file is reported and never read
+SAFETY_MAX_UNPACKED = 500 * MB  # all archives of a repository together
+SAFETY_MAX_MEMBER = 16 * MB  # a larger member is measured, but its content is not inspected
+SAFETY_MAX_ARCHIVE_DEPTH = 3
+SAFETY_MAX_ARCHIVE_ENTRIES = 20_000  # all archives of a repository together
+SAFETY_MAX_FOLDER_DEPTH = 64
+SAFETY_BOMB_RATIO = 100  # unpacked size / stored size. Ordinary files stay far below this.
+SAFETY_MEMORY = 1024 * MB
+SAFETY_CPU = 120
+SAFETY_TIMEOUT = 120
+
 # Processes
 JOB_MEMORY = 3 * 1024 * MB
+MAX_CPU = 900  # added up over threads. Gitleaks, the hungriest check, needs about 100 for MAX_WRITTEN.
+MAX_PROCESSES = 32
 OUTPUT_CAP = 64 * MB
 STDERR_KEEP = 64 * 1024
 MAX_COMMAND_CHARS = 24_000

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import type { Counts, Severity } from "./api";
+import { go } from "./lib";
 
 export const SEVERITY: Record<Severity, { label: string; color: string }> = {
   critical: { label: "Critical", color: "text-critical" },
@@ -19,6 +20,24 @@ export function Gap({ children }: { children: ReactNode }) {
     <span data-gap className="hatch rounded-xs border border-hairline px-1.5 font-semibold whitespace-nowrap">
       {children}
     </span>
+  );
+}
+
+/** Filters the problem list to one check and moves focus there. */
+export function ProblemsLink({ scan, check, children }: { scan: number; check: string; children: ReactNode }) {
+  return (
+    <a
+      className="link inline-block py-0.5"
+      href={`/?scan=${scan}&check=${check}`}
+      onClick={(e) => {
+        if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+        e.preventDefault();
+        go({ scan, check });
+        document.getElementById("problems")?.focus();
+      }}
+    >
+      {children}
+    </a>
   );
 }
 

@@ -196,7 +196,7 @@ def test_untrusted_secret_check(redact, status, trusted):
     assert (safe.excerpt, safe.message, safe.fingerprint, result.comparable) == (None, "Unused import", None, False)
     # Names stay, because a report without them is useless. Free text goes.
     assert (safe.path, safe.link_ok, safe.details) == ("lib/a.py", True, {"package": "left-pad"})
-    assert result.clean.data({"description": "Any words", "license": "MIT"}) == {"description": HIDDEN, "license": "MIT"}
+    assert result.clean.data({"description": "Any words", "license": "MIT"}) == {"description": "", "license": "MIT"}
     assert result.clean.data({"description": ""}) == {"description": ""}
 
 

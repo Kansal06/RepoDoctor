@@ -71,6 +71,7 @@ def test_hostile_config(scan, tools, tmp_path):
         ("links:missing-file", "README.md", 3),
         ("readme:section", "README.md", None),
         ("ruff:F401", "app/bug.py", 1),
+        ("safety:python-startup-code", "sitecustomize.py", None),
     ]
     readme, = (f for f in report.findings if f.check == "readme")
     assert readme.message == "The README may be missing a license section."

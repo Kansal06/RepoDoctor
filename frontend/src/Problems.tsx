@@ -17,6 +17,9 @@ export function Problems({ scan }: { scan: Scan }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const heading = useRef<HTMLHeadingElement>(null);
   const all = total(scan.severities);
+  const notices = scan.severities.info ?? 0; // limits that were reached: the verdict does not call them problems
+  const shown = useRef(search);
+  shown.current = search;
 
   useEffect(() => {
     let stale = false;
@@ -36,9 +39,10 @@ export function Problems({ scan }: { scan: Scan }) {
   async function more() {
     try {
       const next = await api<Groups>(`/api/scans/${scan.id}/groups?limit=${PAGE}&offset=${groups!.items.length}&${search}`);
-      setGroups({ ...next, items: [...groups!.items, ...next.items] });
+      // The filters may have changed while this request was on its way.
+      if (shown.current === search) setGroups({ ...next, items: [...groups!.items, ...next.items] });
     } catch (e) {
-      setError(errorText(e));
+      if (shown.current === search) setError(errorText(e));
     }
   }
 
@@ -57,12 +61,13 @@ export function Problems({ scan }: { scan: Scan }) {
   );
 
   if (all === 0) return null;
+  const checks = [...(scan.safety ? [{ key: "safety", label: "Repository safety" }] : []), ...scan.checks];
   const categories = [...new Set(scan.checks.map((c) => c.category))];
   return (
     <section className="mt-5" aria-labelledby="problems">
       <div className="top-0 z-10 flex flex-wrap items-center gap-2 border-b border-control bg-page py-1.5 [@media(min-height:480px)]:sticky">
         <h2 id="problems" ref={heading} tabIndex={-1} className="mr-auto font-semibold">
-          Problems <span className="font-normal text-muted">{search && groups ? `${number(groups.filtered_total)} of ${number(all)}` : number(all)}</span>
+          Problems <span className="font-normal text-muted">{search && groups ? `${number(groups.filtered_total)} of ${number(all)}` : number(all - notices) + (notices ? ` and ${plural(notices, "notice")}` : "")}</span>
         </h2>
         {open.size >= 2 && <button type="button" className="quiet px-1" onClick={() => setOpen(new Set())}>Close all</button>}
         {search && (
@@ -79,7 +84,7 @@ export function Problems({ scan }: { scan: Scan }) {
             onChange={(e) => set("q", e.target.value.slice(0, 200))}
             className="field w-40 text-sm max-lg:w-auto max-lg:flex-1"
           />
-          {select("check", "Check", "All checks", scan.checks.map((c) => [c.key, c.label]))}
+          {select("check", "Check", "All checks", checks.map((c) => [c.key, c.label]))}
           {select("category", "Category", "All categories", categories.map((c) => [c, c]))}
           {select("severity", "Severity", "All severities", SEVERITIES.map((s) => [s, SEVERITY[s].label]))}
         </div>
@@ -188,6 +193,9 @@ function OpenGroup({ scan, group: g, search, open, toggle }: Parameters<typeof G
         {!!g.details.advisories?.length && (
           <div><dt className="inline font-semibold">Advisories: </dt><dd className="inline font-mono text-code wrap-anywhere">{g.details.advisories.join(", ")}</dd></div>
         )}
+        {!!g.details.files && g.details.files.length > 1 && (
+          <div><dt className="inline font-semibold">Files: </dt><dd className="inline font-mono text-code wrap-anywhere">{g.details.files.join(", ")}</dd></div>
+        )}
         {!!fixed?.length && (
           <div><dt className="inline font-semibold">Fixed in: </dt><dd className="inline font-mono text-code wrap-anywhere">{fixed.join(", ")}</dd></div>
         )}
@@ -206,7 +214,8 @@ function OpenGroup({ scan, group: g, search, open, toggle }: Parameters<typeof G
 }
 
 function Place({ finding: f, open, toggle }: { finding: Finding; open: boolean; toggle: () => void }) {
-  const place = f.path ? f.path + (f.start_line ? `:${f.start_line}` : "") : "Whole repository";
+  const { member } = f.details;
+  const place = f.path ? f.path + (member ? ` > ${member}` : f.start_line ? `:${f.start_line}` : "") : "Whole repository";
   const found = f.detections[0];
   return (
     <li className="border-b border-hairline last:border-0">

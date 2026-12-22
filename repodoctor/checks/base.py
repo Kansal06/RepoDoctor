@@ -50,6 +50,9 @@ def not_exited(result: process.Result, eligible: int) -> CheckResult | None:
         "timed_out": (Status.timed_out, "timed_out", "It took too long and was stopped."),
         "cancelled": (Status.cancelled, "cancelled", "The scan was cancelled."),
         "output_limit": (Status.failed, "output_limit", "It produced too much output and was stopped."),
+        "cpu_limit": (Status.failed, "cpu_limit", "It used too much processor time and was stopped."),
+        "memory_limit": (Status.failed, "memory_limit", "It needed more memory than allowed and was stopped."),
+        "disk_limit": (Status.failed, "disk_limit", "The disk was almost full, so it was stopped."),
         "start_failed": (Status.failed, "start_failed", "The tool could not be started."),
     }
     if result.outcome == "exited":
@@ -107,4 +110,7 @@ def tool_version(exe: Path | None, *args: str, name: str, cancel: process.Cancel
             found = re.search(r"\d+\.\d+(\.\d+)?", result.stdout.read_text("utf-8", "replace"))
             if found:
                 return Probe(found[0])
+        if result.outcome.endswith("_limit"):
+            stopped = not_exited(result, 0)
+            return Probe(None, stopped.reason_code, stopped.reason)
     return Probe(None, "not_working", f"{name} is installed but did not start.")

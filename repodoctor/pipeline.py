@@ -26,6 +26,7 @@ from .models import (
     Target,
     Tools,
 )
+from .safety import gate
 
 log = logging.getLogger("repodoctor")
 
@@ -43,8 +44,9 @@ class Report:
     branch: str
     sha: str
     metadata: dict | None
-    inventory: dict
+    inventory: dict | None  # None when the safety gate stopped the scan
     checks: list[dict]
+    safety: dict
     findings: list[redact.SafeFinding]
     severities: dict[str, int]  # every detected finding, including those cut by the storage limit
     comparable: bool
@@ -60,7 +62,7 @@ def run_scan(
     except process.Stopped as stop:
         if stop.outcome == "cancelled" or cancel.cancelled:
             raise process.Stopped("cancelled") from None
-        raise ScanError("scan_timeout", "This repository took too long to scan.") from None
+        raise intake.stopped(stop.outcome) or ScanError("scan_timeout", "This repository took too long to scan.") from None
     except (EOFError, OSError) as exc:
         cancel_state = cancel.outcome()
         if cancel_state == "cancelled":
@@ -87,21 +89,32 @@ def _run(target, folder, tools, remote, checks, cancel, listener) -> Report:
     commit = intake.fetch(git, url, target.requested_ref, commit, cancel)
     listener.commit(commit.sha)
 
-    listener.stage(Stage.inventory)
-    inventory = intake.write_workspace(git, commit.sha, root, cancel)
+    # First, before a file is written or any other tool reads the repository.
+    listener.stage(Stage.safety)
+    safety = gate.run(git, commit.sha, folder / "safety", tools, cancel)
+    if safety.blocked:
+        inventory = Inventory([])
+        blocked = CheckResult(Status.unavailable, "blocked", safety.blocked)
+        done = {c.key: (blocked, Probe(None), 0) for c in checks}
+    else:
+        listener.stage(Stage.inventory)
+        inventory = intake.write_workspace(git, commit.sha, root, cancel)
 
-    listener.stage(Stage.checking)
-    done = _run_checks(folder, root, inventory, checks, cancel, listener)
+        listener.stage(Stage.checking)
+        done = _run_checks(folder, root, inventory, checks, cancel, listener)
+        gate.add_checks(safety, {c.key: (c.label, done[c.key][0]) for c in checks})
     if cancel.cancelled:
         raise process.Stopped("cancelled")
 
     listener.stage(Stage.finalizing)
     about = {c.key: {"category": c.category, "tool": c.tool, "version": done[c.key][1].version} for c in checks}
-    safe = redact.finalize({k: r for k, (r, _, _) in done.items()}, about, root, inventory, cancel.check)
-    severities = Counter(f.severity for r, _, _ in done.values() for f in r.findings)
+    about[gate.KEY] = {"category": gate.CATEGORY, "tool": "RepoDoctor", "version": safety.versions}
+    results = {gate.KEY: safety.result, **{k: r for k, (r, _, _) in done.items()}}
+    safe = redact.finalize(results, about, root, inventory, cancel.check)
+    severities = Counter(f.severity for r in results.values() for f in r.findings)
     return Report(
         branch=safe.clean.text(commit.branch), sha=commit.sha, metadata=safe.clean.data(metadata),
-        inventory=_summary(inventory, safe.clean),
+        inventory=None if safety.blocked else _summary(inventory, safe.clean), safety=safety.as_json(),
         checks=[_check_row(c.key, *done[c.key], safe.clean) for c in checks],
         findings=safe.findings, severities=dict(severities), comparable=safe.comparable,
     )

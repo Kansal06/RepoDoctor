@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 import zlib
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -105,7 +106,8 @@ class Silent:
 
 @pytest.fixture(scope="session")
 def tools():
-    return find_tools()
+    # ClamAV loads its signatures for each scan, which takes long. Its own test uses the real program.
+    return replace(find_tools(), clamscan=None)
 
 
 @pytest.fixture

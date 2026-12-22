@@ -27,13 +27,13 @@ _TOKEN = re.compile("|".join((
     r"shp(?:at|ca|pa|ss)_[A-Fa-f0-9]{32}",
     r"xox[a-z]-[\w-]{10,}", r"sk-[\w-]{20,}", r"[rs]k_(?:live|test)_\w{10,}",
     r"AIza[\w-]{30,}", r"npm_[A-Za-z0-9]{30,}", r"hf_[A-Za-z0-9]{30,}", r"pypi-[\w-]{40,}",
-    r"SG\.[\w-]{16,}\.[\w-]{16,}", r"eyJ[\w-]{10,}\.[\w-]{10,}(?:\.[\w-]*)?",
+    r"SG\.[\w-]{16,}\.[\w-]{16,}", r"eyJ[\w-]{10,500}\.[\w-]{10,}(?:\.[\w-]*)?",
     r"-----BEGIN [A-Z ]*PRIVATE KEY[A-Z ]*-----",
     r"(?<=://)[^/\s:@]*:[^/\s@]+(?=@)", r"(?:(?<=http://)|(?<=https://))[^/\s\"'<>@]+(?=@)",
 )))
 _NAME = r"passw(?:or)?d|passwd|pwd|passphrase|secret|token|credential|api[\s_-]?key|access[_-]?key|private[_-]?key"
 _SECRET_NAME = re.compile(_NAME, re.I)
-_ASSIGNED_TEXT = re.compile(rf"(?:{_NAME})[\w-]*[\"']?\s*[=:]\s*[\"']?[^\s\"'&]{{6,}}", re.I)
+_ASSIGNED_TEXT = re.compile(rf"(?:{_NAME})[\w-]{{0,100}}[\"']?\s{{0,20}}[=:]\s{{0,20}}[\"']?[^\s\"'&]{{6,}}", re.I)
 _CONFIG_FILE = re.compile(r"(^|/)\.env[^/]*$|\.(env|ya?ml|toml|ini|cfg|conf|json|properties|tf|tfvars|xml)$", re.I)
 # The part of a link that carries data: ?anything or #name=value, up to a bracket that the link did not open
 _LINK_DATA = re.compile(
@@ -110,7 +110,7 @@ class Cleaner:
         """The same for JSON-like values, keys included."""
         if isinstance(value, dict):
             return {
-                self.text(k, 100): HIDDEN if k == "description" and v and not self.free_text else self.data(v)
+                self.text(k, 100): "" if k == "description" and not self.free_text else self.data(v)
                 for k, v in value.items()
             }
         if isinstance(value, (list, tuple)):
@@ -284,13 +284,11 @@ def _check(key, result, about, root, inventory, trusted, secret_lines, clean, ti
                     excerpt = file.excerpt(start, end)
                     if flagged_hidden:
                         message = title
-        if why and not f.is_secret and not excerpt:
-            message = title
-        if not trusted and not f.is_secret:
+        if (why and not excerpt or not trusted) and not f.is_secret and not f.own_words:
             message = title
         if f.context is not None:
             context = clean.text(plain_target(f.context) if key == "links" else f.context)
-        group = [key, rule, f.severity, *clean.data(f.group)]
+        group = [key, rule, f.severity, *clean.data(f.group), *([f.remediation] if f.own_words else [])]
         identity.append((rule, path, context))
         rows.append(dict(
             check=key, category=about["category"], rule_id=rule, title=title, severity=f.severity,

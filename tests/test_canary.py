@@ -115,7 +115,7 @@ raise RuntimeError("scanner crashed")
     assert "running" in live
     assert "check gitleaks" in caplog.text and b"check gitleaks" in log_bytes
     assert scan["branch"] == f"release/{HIDDEN}"
-    assert scan["metadata"] == {"description": f"Deploy with {HIDDEN}" if mode == "real" else HIDDEN}
+    assert scan["metadata"] == {"description": f"Deploy with {HIDDEN}" if mode == "real" else ""}
     assert [(r["scan"]["id"], r["scan"]["branch"]) for r in repos] == [(scan_id, scan["branch"])]
     checks = {c["key"]: c for c in scan["checks"]}
     assert {k: c["status"] for k, c in checks.items()} == {

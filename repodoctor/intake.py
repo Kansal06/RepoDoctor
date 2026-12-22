@@ -10,6 +10,7 @@ import errno
 import os
 import re
 import shutil
+from collections import Counter
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -79,6 +80,10 @@ class Git:
         self.base = [
             exe, "-c", "credential.helper=", "-c", "http.sslBackend=schannel",
             "-c", "init.defaultBranch=main", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+            # Git unpacks everything while it downloads. These keep it to one pack file instead of thousands of
+            # loose ones, stream large files, and stop one small pack from filling the memory.
+            "-c", "fetch.unpackLimit=1", "-c", "core.bigFileThreshold=1m",
+            "-c", "pack.threads=1", "-c", "core.deltaBaseCacheLimit=8m",
         ]
 
     def run(self, name: str, *args: str, cancel: process.Cancel, watch: Callable[[], bool] | None = None):
@@ -93,11 +98,24 @@ class Git:
         )
 
 
+def stopped(outcome: str) -> ScanError | None:
+    """The error when Git broke one of the limits of a process, or None for another reason."""
+    if outcome == "disk_limit":
+        return ScanError("disk_full", "The disk is almost full, so the scan was stopped. Free some space and try again.")
+    if outcome in ("memory_limit", "cpu_limit"):
+        what = "memory" if outcome == "memory_limit" else "processor time"
+        return ScanError("resource_limit", f"Git needed more {what} for this repository than RepoDoctor allows. "
+                         "It can be very large, or it was made to exhaust the programs that open it.")
+    return None
+
+
 def _explain(result: process.Result, cancel: process.Cancel) -> ScanError:
     """Turn a failed network command into an error the user can act on. Never quotes git."""
     cancel.check()
     if result.outcome == "timed_out":
         return ScanError("network_timeout", "GitHub took too long to answer. Try again in a few minutes.")
+    if limit := stopped(result.outcome):
+        return limit
     if result.outcome != "exited":
         return ScanError("git_failed", "Git could not be run.")
     text = result.stderr.read_bytes()[:20_000].lower()
@@ -140,7 +158,8 @@ def resolve(git: Git, url: str, ref: str | None, cancel: process.Cancel) -> Comm
 def fetch(git: Git, url: str, ref: str | None, commit: Commit, cancel: process.Cancel) -> Commit:
     """Fetch exactly one commit. If it vanished since resolve (a force push), resolve again once."""
     if shutil.disk_usage(git.folder).free < limits.MIN_FREE_DISK:
-        raise ScanError("disk_full", "Less than 1 GB of disk space is free. Free some space and try again.")
+        raise ScanError("disk_full", f"Less than {limits.MIN_FREE_DISK // limits.MB:,} MB of disk space is free. "
+                        "Free some space and try again.")
     done = git.run("init", "init", "--bare", f"--template={git.folder / 'template'}", str(git.repo),
                    cancel=cancel.within(limits.RESOLVE_TIMEOUT))
     if done.outcome != "exited" or done.exit_code != 0:
@@ -258,14 +277,19 @@ def write_workspace(git: Git, sha: str, root: Path, cancel: process.Cancel) -> I
     rules = PathRules(root)
     todo: list[tuple[str, str, int]] = []
     entries: dict[str, FileEntry] = {}
+    clashes: Counter[str] = Counter()
     for mode, oid, size, raw in _tree(git, sha, cancel):
         try:
             path, valid = raw.decode("utf-8"), True
         except UnicodeDecodeError:
             path, valid = raw.decode("utf-8", "backslashreplace"), False
+        shown = path
         while path in entries:  # two undecodable names can look alike; keep both
-            path += "?"
+            clashes[shown] += 1
+            path = f"{shown}?{clashes[shown] if clashes[shown] > 1 else ''}"
         reason = rules.reason(mode, path, valid)
+        if reason is None and size > limits.SAFETY_MAX_FILE:  # not even asked for: a small download can hold a huge file
+            reason = "too_large"
         entries[path] = FileEntry(path, size, False, reason)
         if reason is None:
             todo.append((path, oid, size))

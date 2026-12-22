@@ -76,3 +76,32 @@ def test_every_terminal_combination():
         )
         assert ("of 6 checks" in text) == gap
         assert ("No problems found" in text) == (count == 0)
+
+
+def safety(critical=0, suspicious=0, blocked=False, status="passed", reason=None):
+    return {"critical": critical, "suspicious": suspicious, "blocked": blocked, "controls": [{"status": status, "reason": reason}]}
+
+
+PASSED = [(Status.passed, 0)] * 6
+
+
+@pytest.mark.parametrize(("severities", "result", "text"), [
+    ({}, safety(), "No problems found by the 6 checks that apply. These checks cannot prove the code is free of defects."),
+    ({}, safety(status="unverified"), "No problems found in what was checked. The safety check was incomplete."),
+    ({"info": 2}, safety(status="limit"),
+     "No problems found in what was checked. 2 limits were reached, so the safety check was incomplete."),
+    ({"medium": 1}, safety(suspicious=1), "1 problem found, none critical or high."),
+    ({"high": 1}, safety(suspicious=1, status="suspicious", reason="ClamAV is not installed."),
+     "1 high problem found. The safety check was incomplete."),
+    ({"critical": 1, "high": 4}, safety(critical=1, suspicious=4, blocked=True, status="threat"),
+     "1 confirmed threat found. The other checks were not run."),
+    ({"critical": 2}, safety(critical=2, blocked=True), "2 confirmed threats found. The other checks were not run."),
+    ({"info": 1}, safety(blocked=True, status="limit"),
+     "This repository has more files than RepoDoctor reads, so it was not checked. Its size says nothing about its intent."),
+])
+def test_safety_overrides_or_completes_the_verdict(severities, result, text):
+    assert verdict(PASSED, severities, result) == text
+
+
+def test_nothing_usable_needs_no_second_sentence():
+    assert verdict([(Status.failed, 0)] * 6, {"info": 1}, safety(status="limit")) == NO_RESULT

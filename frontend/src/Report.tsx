@@ -2,11 +2,13 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { addressOf, api, errorText, type Check, type Scan, type Skipped } from "./api";
 import { date, duration, go, isActive, number, plural, useNow } from "./lib";
 import { Problems } from "./Problems";
-import { Alert, Chevron, Gap, RemoveDialog } from "./ui";
+import { Safety } from "./Safety";
+import { Alert, Chevron, Gap, ProblemsLink, RemoveDialog } from "./ui";
 
 const STAGES: Record<string, string> = {
   resolving: "Finding the latest commit",
   fetching: "Downloading the code",
+  safety: "Checking repository safety",
   inventory: "Reading the files",
   checking: "Running the checks",
   finalizing: "Writing the report",
@@ -114,6 +116,7 @@ export function Report({ scan, onScan, onChange }: { scan: Scan; onScan: (url: s
         </p>
       )}
 
+      {(active || scan.state === "completed") && scan.safety && <Safety scan={scan} safety={scan.safety} />}
       {(active || scan.state === "completed") && <Checks scan={scan} />}
       {scan.state === "completed" && <Problems scan={scan} />}
       {removing && (
@@ -238,18 +241,7 @@ function Result({ scan, check }: { scan: Scan; check: Check }) {
         <span className={check.status === "passed" ? "" : "text-muted"}>{PLAIN_LABEL[check.status]}</span>
       )}
       {count > 0 && done && (
-        <a
-          className="link inline-block py-0.5"
-          href={`/?scan=${scan.id}&check=${check.key}`}
-          onClick={(e) => {
-            if (e.ctrlKey || e.metaKey || e.shiftKey) return;
-            e.preventDefault();
-            go({ scan: scan.id, check: check.key });
-            document.getElementById("problems")?.focus();
-          }}
-        >
-          {plural(count, "problem")}
-        </a>
+        <ProblemsLink scan={scan.id} check={check.key}>{plural(count, "problem")}</ProblemsLink>
       )}
       {count > 0 && !done && <span>{plural(count, "problem")}</span>}
     </span>

@@ -19,6 +19,7 @@ class ScanState(StrEnum):
 class Stage(StrEnum):
     resolving = "resolving"
     fetching = "fetching"
+    safety = "safety"
     inventory = "inventory"
     checking = "checking"
     finalizing = "finalizing"
@@ -118,6 +119,7 @@ class RawFinding:
     context: str | None = None  # fingerprint context when it is not source lines (links, README, OSV)
     group: tuple[str, ...] = ()  # extra group_key parts (OSV package identity, README section)
     is_secret: bool = False  # the flagged lines hold a secret: withhold them everywhere
+    own_words: bool = False  # the message is ours and quotes only names and numbers, so it is never withheld
     # secrets only: the text to withhold wherever it appears. Never stored, never shown in a repr.
     values: tuple[str, ...] = field(default=(), repr=False)
 
@@ -173,3 +175,4 @@ class Tools:
     ruff: Path | None
     gitleaks: Path | None
     osv: Path | None
+    clamscan: Path | None = None  # optional: without it, known malware is reported as not verified

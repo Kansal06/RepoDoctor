@@ -50,7 +50,10 @@ export function Start() {
           <ul className="mt-1 text-sm">
             {missing.map((t) => (
               <li key={t.label} className="border-t border-hairline py-1.5">
-                {t.reason} {t.label === "Download" ? "Nothing can be scanned without it." : `The ${t.label} check cannot run.`}
+                {t.reason}{" "}
+                {t.tool === "Git" ? "Nothing can be scanned without it."
+                  : t.tool === "ClamAV" ? "Everything else works without it, but known malware is not fully verified."
+                  : `The ${t.label} check cannot run.`}
               </li>
             ))}
           </ul>
@@ -135,7 +138,7 @@ function Outcome({ scan }: { scan: Repository["scan"] }) {
   const counts: Counts = scan.severities ?? {};
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      {total(counts) === 0 && <span>No problems found</span>}
+      {total(counts) === (counts.info ?? 0) && <span>No problems found</span>}
       {SEVERITIES.filter((s) => counts[s]).map((s) => (
         <span key={s}>
           {counts[s]!.toLocaleString("en")} <span className={SEVERITY[s].color}>{SEVERITY[s].label.toLowerCase()}</span>
