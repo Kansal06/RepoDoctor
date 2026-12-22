@@ -588,7 +588,7 @@ def repair(row, branch: str, folder: Path, worker, cancel: process.Cancel, stage
     if tools.git is None:
         raise ScanError("git_missing", "Git is not installed on this computer, so nothing can be downloaded.")
     stage("download")
-    git, url = intake.Git(tools.git, folder / "g", remote.protocol), remote.url(Target(row["owner"], row["name"]))
+    git, url = intake.Git(tools.git, folder / "g", remote.protocol, remote.key), remote.url(Target(row["owner"], row["name"]))
     commit = intake.resolve(git, url, branch, cancel)
     if commit.sha == row["commit_sha"]:
         commit = intake.fetch(git, url, branch, commit, cancel)

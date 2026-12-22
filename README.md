@@ -1,6 +1,6 @@
 # RepoDoctor
 
-RepoDoctor downloads one commit of a public GitHub repository to your Windows computer, looks for file bombs and malware first, runs six checks on it, and shows a report in your browser. The report lists what was checked, what could not be checked, and what was found. The **Fix the easy ones** button repairs problems that have one clear answer and gives you the changed files. RepoDoctor does not run the repository's code or install its packages. It never says that a repository is safe: a report without problems only means that these checks found none.
+RepoDoctor downloads one commit of a GitHub repository to your Windows computer, looks for file bombs and malware first, runs six checks on it, and shows a report in your browser. The report lists what was checked, what could not be checked, and what was found. The **Fix the easy ones** button repairs problems that have one clear answer and gives you the changed files. RepoDoctor does not run the repository's code or install its packages. It never says that a repository is safe: a report without problems only means that these checks found none.
 
 ## Give it to someone else
 
@@ -133,7 +133,7 @@ Open <http://127.0.0.1:8765>. Enter a repository in one of these forms and selec
 - `owner/repository`
 - `https://github.com/owner/repository/tree/branch`
 
-Without a branch, RepoDoctor scans the default branch. Private repositories, tags and single commits are not supported. Scans run one at a time, and the others wait.
+Without a branch, RepoDoctor scans the default branch. Tags and single commits are not supported. Scans run one at a time, and the others wait.
 
 Press Ctrl+C in the terminal to stop. A scan that is running then ends without a report.
 
@@ -142,6 +142,16 @@ Press Ctrl+C in the terminal to stop. A scan that is running then ends without a
 "Port 8765 is not available" means that another program uses the port. Stop that program first.
 
 If the address answers "There is nothing at this address", the page has not been built. Run the build step above and start again.
+
+### Private repositories
+
+Open **Check a private repository** on the start page and follow the three steps. You make a key on GitHub that can only read, choose the repositories it opens, and paste it into RepoDoctor.
+
+- Only fine-grained personal access tokens work (`github_pat_...`). RepoDoctor refuses classic tokens, because they can change every project you have.
+- Windows stores the key in the Credential Manager, under the name `RepoDoctor GitHub key`. It is not in RepoDoctor's database, reports or log, and the page never gets it back. Programs that run in your Windows account could read it, as with every key there.
+- RepoDoctor first asks GitHub without the key. It uses the key only if GitHub says that there is no public repository. Only the Git commands that go online get the key, not the tools that read the files.
+- A key works for the repositories of one user or one organization. An organization may have to approve it. GitHub does not let such a key open the repository of another person who invited you.
+- **Remove the key** deletes it on this computer. A download that is running at that moment can still finish with it. Delete it on GitHub too, under [Personal access tokens](https://github.com/settings/personal-access-tokens).
 
 ## The safety check
 
@@ -236,8 +246,8 @@ RepoDoctor does not run your project, so it cannot know whether everything still
 
 ## What leaves this computer
 
-- **GitHub** receives the repository address and the branch, if you gave one, to download the commit. It also receives one request for the repository's description, visibility, license and archived flag. RepoDoctor does not send your GitHub sign-in.
-- **osv.dev** receives the names and versions of the packages in the lockfiles and requirements files.
+- **GitHub** receives the repository address and the branch, if you gave one, to download the commit. It also receives one request for the repository's description, visibility, license and archived flag. If you saved a key, GitHub receives it when you save it, and for repositories that are not public.
+- **osv.dev** receives the names and versions of the packages in the lockfiles and requirements files, also those of a private repository.
 - **registry.npmjs.org** and **pypi.org** receive the names of packages, but only when you use the Fix button.
 - **database.clamav.net** is asked for new signatures at each start, but only if the installer added ClamAV. It receives nothing about your scans.
 
@@ -253,7 +263,7 @@ Everything is in `%USERPROFILE%\.repodoctor`:
 - `w`: the downloaded code of the current scan or repair, and copies of its files with neutral names for ClamAV. It is deleted when the scan ends. If that fails, RepoDoctor tries again at the next start.
 - `lock`: shows that RepoDoctor is running.
 
-Reports can contain short excerpts of the scanned code.
+Reports can contain short excerpts of the scanned code, also of a private repository. Only the key for private repositories is somewhere else, in the Credential Manager of Windows.
 
 To delete one repository, open its report and select **Delete**. This deletes all its scans and results, and it cannot be undone. Cancel an active scan first.
 

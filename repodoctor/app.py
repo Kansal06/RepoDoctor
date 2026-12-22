@@ -14,10 +14,10 @@ from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException
 
-from . import __version__, github_url, redact, rules, summary
+from . import __version__, github_url, key, redact, rules, summary
 from .checks import osv
 from .db import Database
 from .fix import Fixer
@@ -43,6 +43,10 @@ Text = Annotated[str | None, Query(max_length=200)]
 
 class NewScan(BaseModel):
     url: str
+
+
+class NewKey(BaseModel):
+    key: str = Field(max_length=1000)
 
 
 class Files(StaticFiles):
@@ -220,6 +224,25 @@ def create_app(db: Database, worker: Worker, frontend: Path | None) -> FastAPI:
         fixer.forget(repository)
         if db.log_dirty:
             worker.notify()
+        return Response(status_code=204)
+
+    @app.get("/api/key")
+    def read_key():
+        return key.view()
+
+    @app.put("/api/key")
+    def save_key(body: NewKey):
+        try:
+            return key.save(body.key)
+        except ScanError as exc:
+            return error(422, exc.code, exc.message)
+
+    @app.delete("/api/key", status_code=204)
+    def delete_key():
+        try:
+            key.delete()
+        except ScanError as exc:
+            return error(500, exc.code, exc.message)
         return Response(status_code=204)
 
     @app.get("/api/status")

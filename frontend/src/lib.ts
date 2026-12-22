@@ -13,7 +13,7 @@ const format = (options: Intl.DateTimeFormatOptions) => {
 };
 export const day = format({ day: "numeric", month: "short" });
 export const time = format({ hour: "2-digit", minute: "2-digit" });
-const withYear = format({ day: "numeric", month: "short", year: "numeric" });
+export const withYear = format({ day: "numeric", month: "short", year: "numeric" });
 /** The year only when it is not this one. */
 export const date = (iso: string) =>
   `${new Date(iso).getFullYear() === new Date().getFullYear() ? day(iso) : withYear(iso)}, ${time(iso)}`;

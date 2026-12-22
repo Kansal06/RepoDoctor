@@ -61,7 +61,7 @@ export interface Scan {
   error: { code: string; message: string } | null;
   comparable: boolean | null;
   source_deleted: boolean;
-  metadata: { description: string; license: string; archived: boolean } | null;
+  metadata: { description: string; visibility: string; license: string; archived: boolean } | null;
   inventory: { files: number; languages: [string, number][]; skipped: Skipped[] } | null;
   checks: Check[];
   safety: Safety | null;

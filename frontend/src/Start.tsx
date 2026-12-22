@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, type Repository, type Tool } from "./api";
 import type { IconName } from "./icons";
+import { Key } from "./Key";
 import { number, plural } from "./lib";
 import { checkName, Icon, Link, listGap, listNothing, serious, SEVERITIES, SEVERITY, Tile, total, type Tone } from "./ui";
 
@@ -51,7 +52,7 @@ export function Start({ repositories, problem, sending, onScan }: {
   return (
     <div className="inner start">
       <div>
-        <h1>Check any public GitHub repository</h1>
+        <h1>Check a GitHub repository</h1>
         <p className="soft" style={{ marginTop: 8, fontSize: 17, lineHeight: "26px", maxWidth: "56ch" }}>
           Paste a link. RepoDoctor looks for problems and tells you, in simple words, what to fix first.
         </p>
@@ -88,6 +89,7 @@ export function Start({ repositories, problem, sending, onScan }: {
           <Icon name="lock" className="s" />
           <span>Everything runs on this computer. Only package names and versions are sent out: to osv.dev, and to npm and PyPI if you use the Fix button. Scan only repositories you own or trust.</span>
         </p>
+        <Key />
       </div>
       {missing.length > 0 && (
         <div className="gap small">

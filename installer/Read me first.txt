@@ -1,4 +1,4 @@
-RepoDoctor checks a public GitHub project on your own computer and fixes the
+RepoDoctor checks a GitHub project on your own computer and fixes the
 easy problems. It needs Windows 11, an internet connection and about 500 MB,
 or 760 MB with the virus scanner that you can add.
 
@@ -26,7 +26,8 @@ Scan only projects that you own or trust.
 
 REMOVE
 
-1. Close RepoDoctor.
+1. If you added a GitHub key, select "Remove the key" on the start page.
+   Then close RepoDoctor.
 2. Press Windows + R, enter %LOCALAPPDATA%\Programs and delete the folder
    RepoDoctor.
 3. Delete the RepoDoctor icon on the desktop and in the Start menu.

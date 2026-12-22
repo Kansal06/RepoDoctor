@@ -74,7 +74,7 @@ def run_scan(
 def _run(target, folder, tools, remote, checks, cancel, listener) -> Report:
     if tools.git is None:
         raise ScanError("git_missing", "Git is not installed on this computer, so nothing can be downloaded.")
-    git = intake.Git(tools.git, folder / "g", remote.protocol)
+    git = intake.Git(tools.git, folder / "g", remote.protocol, remote.key)
     url = remote.url(target)
     root = folder / "src"
 
@@ -82,7 +82,7 @@ def _run(target, folder, tools, remote, checks, cancel, listener) -> Report:
     commit = intake.resolve(git, url, target.requested_ref, cancel)
     # The branch name waits for the report: only then is it known which text must be withheld.
     listener.commit(commit.sha)
-    metadata = remote.metadata(target)
+    metadata = remote.metadata(target, git.key)
     cancel.check()
 
     listener.stage(Stage.fetching)

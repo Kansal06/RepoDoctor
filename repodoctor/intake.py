@@ -6,6 +6,7 @@ hooks, filters, LFS downloads, submodules, symlinks and line-ending conversion n
 
 from __future__ import annotations
 
+import base64
 import errno
 import os
 import re
@@ -16,7 +17,7 @@ from pathlib import Path
 
 import httpx
 
-from . import github_url, inventory, limits, process
+from . import github_url, inventory, key, limits, process
 from .models import Commit, FileEntry, Inventory, ScanError, Target
 
 _SHA = re.compile(r"[0-9a-f]{40}")
@@ -36,15 +37,15 @@ class GitHub:
     def url(self, target: Target) -> str:
         return github_url.clone_url(target)
 
-    def metadata(self, target: Target) -> dict | None:
+    def key(self) -> str | None:
+        return key.read()
+
+    def metadata(self, target: Target, key_used: str | None = None) -> dict | None:
         """Description, visibility, licence and archived flag. None when GitHub does not say."""
         try:
             # trust_env=False: never pick up stored credentials for this request.
             with httpx.Client(trust_env=False, timeout=limits.METADATA_TIMEOUT, follow_redirects=True) as client:
-                reply = client.get(
-                    f"https://api.github.com/repos/{target.owner}/{target.repo}",
-                    headers={"Accept": "application/vnd.github+json", "User-Agent": "RepoDoctor"},
-                )
+                reply = client.get(f"https://api.github.com/repos/{target.owner}/{target.repo}", headers=key.headers(key_used))
             if reply.status_code != 200:
                 return None
             data = reply.json()
@@ -60,10 +61,12 @@ class GitHub:
 
 
 class Git:
-    """Runs git with nothing of the user's: no config, no credentials, no prompts."""
+    """Runs git with nothing of the user's: no config, no prompts, and no credentials but the key for a private repository."""
 
-    def __init__(self, exe: Path, folder: Path, protocol: str):
+    def __init__(self, exe: Path, folder: Path, protocol: str, find_key: Callable[[], str | None] = lambda: None):
         self.folder, self.repo = folder, folder / "git"
+        self.key: str | None = None  # only once it is needed
+        self._find_key, self._auth = find_key, {}
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "template").mkdir(exist_ok=True)
         (folder / "gitconfig").write_text("")
@@ -86,9 +89,24 @@ class Git:
             "-c", "pack.threads=1", "-c", "core.deltaBaseCacheLimit=8m",
         ]
 
+    def sign_in(self, url: str) -> bool:
+        """Use the user's key for this address from now on. False when there is none, or when it was used already."""
+        if self.key or not (found := self._find_key()):
+            return False
+        self.key = found
+        # Not on the command line, which other programs can see, and not in a file. Not in self.env either:
+        # the processes that open the repository's files get that one.
+        self._auth = {
+            "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": f"http.{url}.extraHeader",
+            "GIT_CONFIG_VALUE_0": "Authorization: Basic " + base64.b64encode(f"x-access-token:{found}".encode()).decode(),
+            # Git would send the header to the new address too.
+            "GIT_CONFIG_KEY_1": "http.followRedirects", "GIT_CONFIG_VALUE_1": "false",
+        }
+        return True
+
     def run(self, name: str, *args: str, cancel: process.Cancel, watch: Callable[[], bool] | None = None):
         return process.run(
-            [*self.base, *args], cwd=self.folder, env=self.env,
+            [*self.base, *args], cwd=self.folder, env={**self.env, **self._auth},
             out_dir=self.folder / "out", name=name, cancel=cancel, watch=watch,
         )
 
@@ -109,7 +127,7 @@ def stopped(outcome: str) -> ScanError | None:
     return None
 
 
-def _explain(result: process.Result, cancel: process.Cancel) -> ScanError:
+def _explain(result: process.Result, cancel: process.Cancel, key_used: bool) -> ScanError:
     """Turn a failed network command into an error the user can act on. Never quotes git."""
     cancel.check()
     if result.outcome == "timed_out":
@@ -119,20 +137,37 @@ def _explain(result: process.Result, cancel: process.Cancel) -> ScanError:
     if result.outcome != "exited":
         return ScanError("git_failed", "Git could not be run.")
     text = result.stderr.read_bytes()[:20_000].lower()
-    if any(s in text for s in (b"could not read username", b"repository not found", b"authentication failed")):
-        return ScanError(
-            "not_found_or_private",
-            "GitHub has no public repository at this address. It may be private, renamed or deleted.",
-        )
+    refused = any(s in text for s in (b"could not read username", b"authentication failed"))
+    if key_used and refused:
+        return ScanError("key_refused", "This repository is not public, and GitHub no longer accepts your key. "
+                         "It may have expired. Add a new one on the start page.")
+    if key_used and (b"repository not found" in text or b"error: 403" in text):
+        return ScanError("not_found_or_private", "GitHub has no public repository at this address, and your key cannot open it. "
+                         "Check the address, and whether you chose this repository for the key on GitHub.")
+    if key_used and b"error: 30" in text:
+        return ScanError("repository_moved", "This repository has a new address on GitHub. Open it there, and copy the new address.")
+    if refused or b"repository not found" in text:
+        return ScanError("not_found_or_private", "GitHub has no public repository at this address. If it is private, "
+                         "add a key on the start page. Otherwise, it may be renamed or deleted.")
     return ScanError("network_error", "GitHub could not be reached. Check your internet connection.")
 
 
 def resolve(git: Git, url: str, ref: str | None, cancel: process.Cancel) -> Commit:
+    """Without the user's key first, so GitHub sees the key only for a repository that is not public."""
+    try:
+        return _resolve(git, url, ref, cancel)
+    except ScanError as exc:
+        if exc.code != "not_found_or_private" or not git.sign_in(url):
+            raise
+        return _resolve(git, url, ref, cancel)
+
+
+def _resolve(git: Git, url: str, ref: str | None, cancel: process.Cancel) -> Commit:
     wanted = ["HEAD"] if ref is None else ["HEAD", f"refs/heads/{ref}"]
     result = git.run("resolve", "ls-remote", "--symref", url, *wanted,
                      cancel=cancel.within(limits.RESOLVE_TIMEOUT))
     if result.outcome != "exited" or result.exit_code != 0:
-        raise _explain(result, cancel)
+        raise _explain(result, cancel, git.key is not None)
     head, refs = None, {}
     for line in result.stdout.read_text("utf-8", "replace").splitlines():
         value, _, name = line.partition("\t")
@@ -143,7 +178,7 @@ def resolve(git: Git, url: str, ref: str | None, cancel: process.Cancel) -> Comm
     if not refs:
         heads = git.run("heads", "ls-remote", "--heads", url, cancel=cancel.within(limits.RESOLVE_TIMEOUT))
         if heads.outcome != "exited" or heads.exit_code != 0:
-            raise _explain(heads, cancel)
+            raise _explain(heads, cancel, git.key is not None)
         if not heads.stdout.stat().st_size:
             raise ScanError("no_commits", "This repository has no commits yet, so there is nothing to scan.")
         if ref is None:
@@ -186,7 +221,7 @@ def fetch(git: Git, url: str, ref: str | None, commit: Commit, cancel: process.C
             commit = resolve(git, url, ref, cancel)
             continue
         break
-    raise _explain(result, cancel)
+    raise _explain(result, cancel, git.key is not None)
 
 
 def folder_size(folder: Path) -> int:

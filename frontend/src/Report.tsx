@@ -51,6 +51,7 @@ export function Report({ scan, problem, sending, onScan }: Props) {
               <p className="soft small">
                 {done ? "Scanned" : "Started"} {date(scan.finished_at ?? scan.created_at)}
                 {scan.inventory && `, ${plural(scan.inventory.files, "file")}`}
+                {scan.metadata?.visibility && scan.metadata.visibility !== "public" && ", private"}
                 {scan.metadata?.archived && ", archived on GitHub"}
               </p>
             </div>

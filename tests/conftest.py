@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import sys
 import threading
 import time
@@ -12,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from repodoctor import pipeline, process
+from repodoctor import key, pipeline, process
 from repodoctor.__main__ import find_tools
 from repodoctor.models import Target
 
@@ -84,7 +85,10 @@ class LocalRemote:
     def url(self, target: Target) -> str:
         return str(self.repos[target.key])
 
-    def metadata(self, target: Target) -> dict | None:
+    def key(self) -> str | None:
+        return None
+
+    def metadata(self, target: Target, key_used: str | None = None) -> dict | None:
         return self._metadata
 
 
@@ -102,6 +106,11 @@ class Silent:
 
     def check(self, key, **values):
         self.checks.setdefault(key, {}).update(values)
+
+
+@pytest.fixture(autouse=True)
+def not_the_users_key(monkeypatch):
+    monkeypatch.setattr(key, "_NAME", f"RepoDoctor test {os.getpid()}")
 
 
 @pytest.fixture(scope="session")

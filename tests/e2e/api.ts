@@ -214,6 +214,7 @@ export type State = {
   started?: Repair
   missing?: string[]
   offline?: boolean
+  key?: { saved: boolean; login: string | null; expires: string | null }
 }
 
 export async function install(page: Page, state: State = {}) {
@@ -238,6 +239,15 @@ export async function install(page: Page, state: State = {}) {
             reason: found ? null : `${tool} is not installed on this computer.` }
         })
       return send({ version, tools, categories, severities })
+    }
+    if (pathname === '/api/key') {
+      if (method === 'GET') return send(state.key ??= { saved: false, login: null, expires: null })
+      if (method === 'DELETE') {
+        state.key = undefined
+        return route.fulfill({ status: 204 })
+      }
+      if (request.postDataJSON().key !== 'github_pat_right') return send({ error: { code: 'invalid_key', message: 'This is not a GitHub key.' } }, 422)
+      return send(state.key = { saved: true, login: 'octo', expires: '2027-03-22' })
     }
     if (method === 'GET' && pathname === '/api/repositories') {
       const items = (state.repositories ?? []).map(s => {

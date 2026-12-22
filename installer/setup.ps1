@@ -66,7 +66,7 @@ function Get-Program($Program) {
 }
 
 Write-Host "`n  RepoDoctor" -ForegroundColor White
-Write-Host "  Checks a public GitHub project on your own computer and fixes the easy problems."
+Write-Host "  Checks a GitHub project on your own computer and fixes the easy problems."
 if (-not $Quiet) {
     Write-Host "`n  This will download about 230 MB from the makers of these free programs:"
     Write-Host "  $(($programs | ForEach-Object { $_.Name }) -join ', ')."
@@ -139,7 +139,7 @@ foreach ($place in $ShortcutsIn) {
     $link = (New-Object -ComObject Shell.Application).NameSpace($place).ParseName('RepoDoctor.lnk').GetLink
     $link.Path = "$To\RepoDoctor.cmd"
     $link.WorkingDirectory = $To
-    $link.Description = 'Checks a public GitHub project and fixes the easy problems'
+    $link.Description = 'Checks a GitHub project and fixes the easy problems'
     $link.SetIconLocation("$To\repodoctor.ico", 0)
     $link.Save()
 }
