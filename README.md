@@ -2,7 +2,21 @@
 
 RepoDoctor downloads one commit of a public GitHub repository to your Windows computer, looks for file bombs and malware first, runs six checks on it, and shows a report in your browser. The report lists what was checked, what could not be checked, and what was found. The **Fix the easy ones** button repairs problems that have one clear answer and gives you the changed files. RepoDoctor does not run the repository's code or install its packages. It never says that a repository is safe: a report without problems only means that these checks found none.
 
+## Give it to someone else
+
+Build a ZIP file for people who only want to use RepoDoctor. Commit first, then run this in the project folder:
+
+```powershell
+.venv\Scripts\python.exe installer\build.py
+```
+
+It writes `release\RepoDoctor-<version>.zip`, which holds the app and no reports or settings of yours. The other person unpacks it and double-clicks **Install RepoDoctor**. They need Windows 11 and an internet connection, but no administrator rights and none of the programs below. The installer downloads the tested versions of Python, Git, Node.js, Gitleaks, OSV-Scanner and uv from their makers, compares each file with its published checksum, and puts everything into `%LOCALAPPDATA%\Programs\RepoDoctor`. It does not install ClamAV. A newer ZIP updates the app and keeps the reports. How to remove it is in `Read me first.txt` in the ZIP.
+
+The files are not signed, so Windows can show a warning.
+
 ## What you need
+
+This part and the next one are for working on RepoDoctor itself.
 
 - Windows 11
 - Git

@@ -8,6 +8,7 @@ import os
 import shutil
 import socket
 import sys
+import webbrowser
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -58,6 +59,8 @@ def _npm(node: Path) -> Path | None:
 
 
 def main() -> int:
+    page = f"http://127.0.0.1:{web.PORT}"
+    window = "--open" in sys.argv[1:]  # started with the icon that the installer makes
     # Not in the project folder (OneDrive may lock it) and not in AppData, which Windows
     # redirects to a private copy when RepoDoctor is started from inside a packaged app.
     data = Path.home() / ".repodoctor"
@@ -67,7 +70,9 @@ def main() -> int:
         lock.seek(0)
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
     except OSError:
-        print("RepoDoctor is already running. Open http://127.0.0.1:8765", file=sys.stderr)
+        if window and webbrowser.open(page):  # a second click on the icon
+            return 0
+        print(f"RepoDoctor is already running. Open {page}", file=sys.stderr)
         return 1
     try:
         config.load(data / "limits.toml")  # before anything uses a limit
@@ -89,7 +94,12 @@ def main() -> int:
     db = Database(data / "repodoctor.sqlite3")
     worker = Worker(db, data / "w", tools, GitHub(), [check(tools) for check in ALL])
     app = web.create_app(db, worker, ROOT / "frontend" / "dist")
-    print(f"RepoDoctor is running at http://127.0.0.1:{web.PORT}  (Ctrl+C to stop)")
+    if window:
+        print(f"RepoDoctor is running. If your browser does not open, go to {page}\n"
+              "Keep this window open while you use it. Close it to stop.")
+        webbrowser.open(page)  # the port is open already, so the page waits until the server answers
+    else:
+        print(f"RepoDoctor is running at {page}  (Ctrl+C to stop)")
     # access_log off: request addresses can hold search text from a repository.
     server = uvicorn.Server(uvicorn.Config(app, access_log=False, log_level="warning"))
     try:

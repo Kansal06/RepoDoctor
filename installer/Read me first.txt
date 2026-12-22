@@ -1,0 +1,30 @@
+RepoDoctor checks a public GitHub project on your own computer and fixes the
+easy problems. It needs Windows 11, an internet connection and about 500 MB.
+
+
+INSTALL
+
+1. Unpack the ZIP file: right-click it and choose "Extract All".
+2. In the new folder, double-click "Install RepoDoctor".
+   Windows may warn you, because this file is not signed. Go on only if you
+   got the ZIP file directly from a person you trust.
+3. Type y and press Enter. It takes a few minutes.
+
+
+USE
+
+Double-click the RepoDoctor icon on your desktop. A window with text opens,
+and then the page opens in your browser. Keep the window with text open while
+you use RepoDoctor. Close it to stop.
+
+Scan only projects that you own or trust.
+
+
+REMOVE
+
+1. Close RepoDoctor.
+2. Press Windows + R, enter %LOCALAPPDATA%\Programs and delete the folder
+   RepoDoctor.
+3. Delete the RepoDoctor icon on the desktop and in the Start menu.
+4. Your reports are in the folder .repodoctor in your user folder. Delete it
+   too if you do not need them.

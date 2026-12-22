@@ -1,3 +1,6 @@
 * text=auto eol=lf
 *.woff2 binary
 *.png binary
+*.ico binary
+*.cmd text eol=crlf
+installer/*.txt text eol=crlf

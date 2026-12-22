@@ -103,6 +103,19 @@ def test_start_stops_before_the_port_is_opened(tmp_path, monkeypatch, capsys):
         "RepoDoctor cannot start: files in limits.toml must be a whole number from 1000 to 200000.\n")
 
 
+def test_a_second_click_on_the_icon_only_opens_the_page(tmp_path, monkeypatch, capsys):
+    opened = []
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(main.webbrowser, "open", lambda page: opened.append(page) or True)
+    (tmp_path / ".repodoctor").mkdir()
+    with open(tmp_path / ".repodoctor" / "lock", "a+b") as running:
+        main.msvcrt.locking(running.fileno(), main.msvcrt.LK_NBLCK, 1)
+        monkeypatch.setattr(main.sys, "argv", ["repodoctor", "--open"])
+        assert main.main() == 0 and opened == ["http://127.0.0.1:8765"]
+        monkeypatch.setattr(main.sys, "argv", ["repodoctor"])
+        assert main.main() == 1 and len(opened) == 1 and "already running" in capsys.readouterr().err
+
+
 def test_clamav_is_found_where_it_was_unpacked(tmp_path, monkeypatch):
     monkeypatch.setattr(main.shutil, "which", lambda _: None)
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
