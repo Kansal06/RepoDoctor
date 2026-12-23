@@ -192,16 +192,19 @@ def test_an_error_right_after_taking_a_scan_ends_it(lab, repo, monkeypatch):
 def test_stop_right_after_taking_a_scan_interrupts_it(lab, repo, monkeypatch):
     repo.commit(FILES)
     lab = lab([RuffCheck])
-    original = lab.db.take_next
+    original, asked = lab.db.take_next, threading.Event()
 
     def take_next():
         row = original()
+        asked.set()
         if row:
             lab.worker.stop()  # _current is not set yet
         return row
 
     monkeypatch.setattr(lab.worker._thread, "join", lambda _=None: None)  # a thread cannot wait for itself
     monkeypatch.setattr(lab.db, "take_next", take_next)
+    lab.worker.notify()
+    assert asked.wait(20)  # on a busy computer, the worker can still be in the original function
     now = lab.wait(lab.submit()["id"])
     assert (now["state"], now["error"]["code"], now["commit"]) == ("failed", "interrupted", None)
 
