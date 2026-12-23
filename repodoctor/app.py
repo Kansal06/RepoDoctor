@@ -61,6 +61,10 @@ def error(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status)
 
 
+def missing() -> JSONResponse:
+    return error(404, "scan_not_found", "This scan does not exist. It may have been removed.")
+
+
 def create_app(db: Database, worker: Worker, frontend: Path | None) -> FastAPI:
     fixer = Fixer(worker)
 
@@ -77,6 +81,20 @@ def create_app(db: Database, worker: Worker, frontend: Path | None) -> FastAPI:
         telemetry={"auto_configure": False, "tracing": False, "metrics": False, "logs": False},
     )
 
+    _guard(app)
+    _scans(app, db, worker)
+    _problems(app, db)
+    _fixes(app, db, fixer)
+    _repositories(app, db, worker, fixer)
+    _key(app)
+    _status(app, worker)
+    if frontend and frontend.is_dir():
+        app.mount("/", Files(directory=frontend, html=True))
+    return app
+
+
+def _guard(app: FastAPI) -> None:
+    """Who may send requests, and what an error looks like."""
     @app.middleware("http")
     async def guard(request: Request, call_next):
         # Any website can send requests to a local server. An unknown Host means DNS rebinding, and a
@@ -107,9 +125,8 @@ def create_app(db: Database, worker: Worker, frontend: Path | None) -> FastAPI:
         return error(exc.status_code, "not_found" if exc.status_code == 404 else "http_error",
                      "There is nothing at this address." if exc.status_code == 404 else "This request is not allowed.")
 
-    def missing() -> JSONResponse:
-        return error(404, "scan_not_found", "This scan does not exist. It may have been removed.")
 
+def _scans(app: FastAPI, db: Database, worker: Worker) -> None:
     @app.post("/api/scans", status_code=202)
     def create(body: NewScan, response: Response):
         try:
@@ -135,6 +152,8 @@ def create_app(db: Database, worker: Worker, frontend: Path | None) -> FastAPI:
         worker.cancel(scan)
         return describe(db, scan)
 
+
+def _problems(app: FastAPI, db: Database) -> None:
     @app.get("/api/scans/{scan}/groups")
     def groups(scan: Id, limit: Limit = 50, offset: Offset = 0, check: Text = None, category: Text = None,
                severity: Text = None, q: Text = None):
@@ -156,6 +175,25 @@ def create_app(db: Database, worker: Worker, frontend: Path | None) -> FastAPI:
         items, total, findings = db.steps(scan, limit, offset, key)
         return {"items": [_step(s) for s in items], "total": total, "filtered_total": findings}
 
+    @app.get("/api/scans/{scan}/history")
+    def history(scan: Id):
+        if db.scan(scan) is None:
+            return missing()
+        return {"items": [{**dict(s), "severities": json.loads(s["severities"] or "{}")} for s in db.history(scan)]}
+
+    @app.get("/api/scans/{scan}/findings")
+    def findings(scan: Id, limit: Limit = 50, offset: Offset = 0, group: Text = None, check: Text = None,
+                 category: Text = None, severity: Text = None, q: Text = None,
+                 id: Annotated[int | None, Query(ge=1, le=2**62)] = None, step: Text = None):
+        row = db.scan(scan)
+        if row is None:
+            return missing()
+        items, total = db.findings(scan, limit, offset, group=group, check=check, category=category,
+                                   severity=severity, q=q, id=id, step=step)
+        return {"items": [_finding(f, row) for f in items], "filtered_total": total, **_totals(db, row)}
+
+
+def _fixes(app: FastAPI, db: Database, fixer: Fixer) -> None:
     @app.post("/api/scans/{scan}/fix", status_code=202)
     def start_fix(scan: Id):
         row = db.scan(scan)
@@ -187,23 +225,8 @@ def create_app(db: Database, worker: Worker, frontend: Path | None) -> FastAPI:
         return Response(job.archive, media_type="application/zip",
                         headers={"Content-Disposition": f'attachment; filename="{job.name}-fixed-files.zip"'})
 
-    @app.get("/api/scans/{scan}/history")
-    def history(scan: Id):
-        if db.scan(scan) is None:
-            return missing()
-        return {"items": [{**dict(s), "severities": json.loads(s["severities"] or "{}")} for s in db.history(scan)]}
 
-    @app.get("/api/scans/{scan}/findings")
-    def findings(scan: Id, limit: Limit = 50, offset: Offset = 0, group: Text = None, check: Text = None,
-                 category: Text = None, severity: Text = None, q: Text = None,
-                 id: Annotated[int | None, Query(ge=1, le=2**62)] = None, step: Text = None):
-        row = db.scan(scan)
-        if row is None:
-            return missing()
-        items, total = db.findings(scan, limit, offset, group=group, check=check, category=category,
-                                   severity=severity, q=q, id=id, step=step)
-        return {"items": [_finding(f, row) for f in items], "filtered_total": total, **_totals(db, row)}
-
+def _repositories(app: FastAPI, db: Database, worker: Worker, fixer: Fixer) -> None:
     @app.get("/api/repositories")
     def repositories():
         return {"items": [
@@ -226,6 +249,8 @@ def create_app(db: Database, worker: Worker, frontend: Path | None) -> FastAPI:
             worker.notify()
         return Response(status_code=204)
 
+
+def _key(app: FastAPI) -> None:
     @app.get("/api/key")
     def read_key():
         return key.view()
@@ -245,6 +270,8 @@ def create_app(db: Database, worker: Worker, frontend: Path | None) -> FastAPI:
             return error(500, exc.code, exc.message)
         return Response(status_code=204)
 
+
+def _status(app: FastAPI, worker: Worker) -> None:
     @app.get("/api/status")
     def status():
         tools = []
@@ -259,10 +286,6 @@ def create_app(db: Database, worker: Worker, frontend: Path | None) -> FastAPI:
         tools.append({"check": None, "label": "Known malware", "tool": "ClamAV", "found": virus.reason is None,
                       "version": virus.version, "reason": virus.reason})
         return {"version": __version__, "tools": tools, "categories": CATEGORIES, "severities": SEVERITIES}
-
-    if frontend and frontend.is_dir():
-        app.mount("/", Files(directory=frontend, html=True))
-    return app
 
 
 def describe(db: Database, scan: int) -> dict | None:

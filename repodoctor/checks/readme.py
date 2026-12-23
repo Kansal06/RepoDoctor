@@ -89,6 +89,20 @@ def _sections(tokens) -> set[str] | None:
     return None if latin * 2 < letters or foreign else found
 
 
+def _needs_settings(root: Path, job: dict, names: set[str]) -> bool | None:
+    """Whether the program reads its settings from the environment. None when not every file could be read."""
+    if names & {".env.example", ".env.sample", ".env.template", "example.env", "sample.env"}:
+        return True
+    gap = job["source_gap"]
+    for source in job["sources"]:
+        try:
+            if _ENV.search((root / source).read_bytes()):
+                return True
+        except OSError:
+            gap = True
+    return None if gap else False
+
+
 def analyse(root: Path, job: dict) -> dict:
     paths = job["paths"]
     result = {"analysed": [], "findings": [], "reason_code": None}
@@ -118,20 +132,11 @@ def analyse(root: Path, job: dict) -> dict:
     if re.search(rb"(?i)\.env\b|environment variable", (root / path).read_bytes()):
         found.add("configuration")
     if "configuration" not in found:
-        if names & {".env.example", ".env.sample", ".env.template", "example.env", "sample.env"}:
+        needed = _needs_settings(root, job, names)
+        if needed:
             required.add("configuration")
-        else:
-            gap = job["source_gap"]
-            for source in job["sources"]:
-                try:
-                    if _ENV.search((root / source).read_bytes()):
-                        required.add("configuration")
-                        break
-                except OSError:
-                    gap = True
-            else:
-                if gap:
-                    result["reason_code"] = "configuration_unknown"
+        elif needed is None:
+            result["reason_code"] = "configuration_unknown"
     if result["reason_code"] is None:
         result["analysed"] = paths
     result["findings"] = [s for s in _HEADINGS if s in required and s not in found]

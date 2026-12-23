@@ -256,6 +256,24 @@ class _Inputs:
         return False
 
 
+def _add_lock(inputs: _Inputs, path: str, name: str, text: str, known: set[str]) -> None:
+    inputs.locks.append(path)
+    if name.endswith(".txt"):
+        pins, unpinned = _requirements(text, path, known)
+        inputs.pins[path] = pins
+        if unpinned:
+            inputs.gaps.add(_project(path))
+        elif not pins:
+            inputs.empty.add(path)
+    elif _empty(name, text):
+        inputs.empty.add(path)
+    else:
+        inputs.local[path] = _local(name, text)
+        # Nobody has looked at what the packages of a pom.xml need. The others OSV-Scanner drops without a word.
+        if name == "pom.xml" or name == "pipfile.lock" and _unversioned(text):
+            inputs.gaps.add(_project(path))
+
+
 def _inputs(ctx: base.Context) -> _Inputs:
     inputs = _Inputs(gaps={_project(e.path) for e in ctx.eligible.gaps})
     for entry in ctx.eligible.gaps:
@@ -283,23 +301,7 @@ def _inputs(ctx: base.Context) -> _Inputs:
                 if members:
                     inputs.workspaces[project] = members
             else:
-                inputs.locks.append(path)
-                if name.endswith(".txt"):
-                    pins, unpinned = _requirements(text, path, known)
-                    inputs.pins[path] = pins
-                    if unpinned:
-                        inputs.gaps.add(project)
-                    elif not pins:
-                        inputs.empty.add(path)
-                elif _empty(name, text):
-                    inputs.empty.add(path)
-                else:
-                    inputs.local[path] = _local(name, text)
-                    if name == "pom.xml":  # nobody has looked at what those packages need
-                        inputs.gaps.add(project)
-                    # OSV-Scanner drops these without a word.
-                    if name == "pipfile.lock" and _unversioned(text):
-                        inputs.gaps.add(project)
+                _add_lock(inputs, path, name, text, known)
         except _ERRORS:
             if name == _PNPM:
                 inputs.pnpm[project[0]] = []
@@ -585,6 +587,37 @@ def _evaluate(ctx: base.Context, inputs: _Inputs, runs) -> CheckResult:
     if not projects and not any(packages.values()):
         return CheckResult(Status.not_applicable, "no_dependencies", "No dependencies were declared.",
                            exit_code=exit_code)
+    resolved, read = _resolved(ctx, inputs, packages, projects, gaps)
+    if not resolved:
+        return CheckResult(Status.unavailable, "no_resolved_versions", "No resolved dependency versions were found.",
+                           eligible=len(projects), analysed=0, exit_code=exit_code)
+    for project in inputs.manifests:
+        ctx.cancel.check()
+        if not inputs.covered(project, resolved):
+            gaps.add(project)
+    projects |= gaps
+    eligible = Eligible([f"{eco}:{folder}" for folder, eco in projects], [])
+    findings = list(_findings(packages))
+    ctx.cancel.check()
+    result = base.conclude(eligible, len(projects - gaps), findings, problem=_problem(gaps),
+                           exit_code=failure.exit_code if failure else exit_code)
+    result.read = frozenset(read)
+    return result
+
+
+def _problem(gaps: set[Project]) -> tuple[str, str] | None:
+    if not gaps:
+        return None
+    names = ", ".join(
+        f"{redact.HIDDEN if redact.looks_secret(folder) else folder or 'repository root'} ({eco})"
+        for folder, eco in sorted(gaps)[:5]
+    )
+    more = f" and {len(gaps) - 5} more" if len(gaps) > 5 else ""
+    return "incomplete_projects", f"Could not fully check {names}{more}."
+
+
+def _resolved(ctx: base.Context, inputs: _Inputs, packages: dict, projects: set[Project], gaps: set[Project]):
+    """The lockfiles with a version for each project, and the files that were read. Adds to `projects` and `gaps`."""
     resolved = defaultdict(set)
     read = set(packages)
     for path in inputs.locks:
@@ -605,29 +638,7 @@ def _evaluate(ctx: base.Context, inputs: _Inputs, runs) -> CheckResult:
                 resolved[project].add(path.rsplit("/", 1)[-1].lower())
             else:
                 gaps.add(project)
-    if not resolved:
-        return CheckResult(Status.unavailable, "no_resolved_versions", "No resolved dependency versions were found.",
-                           eligible=len(projects), analysed=0, exit_code=exit_code)
-    for project in inputs.manifests:
-        ctx.cancel.check()
-        if not inputs.covered(project, resolved):
-            gaps.add(project)
-    projects |= gaps
-    problem = None
-    if gaps:
-        names = ", ".join(
-            f"{redact.HIDDEN if redact.looks_secret(folder) else folder or 'repository root'} ({eco})"
-            for folder, eco in sorted(gaps)[:5]
-        )
-        more = f" and {len(gaps) - 5} more" if len(gaps) > 5 else ""
-        problem = "incomplete_projects", f"Could not fully check {names}{more}."
-    eligible = Eligible([f"{eco}:{folder}" for folder, eco in projects], [])
-    findings = list(_findings(packages))
-    ctx.cancel.check()
-    result = base.conclude(eligible, len(projects - gaps), findings, problem=problem,
-                           exit_code=failure.exit_code if failure else exit_code)
-    result.read = frozenset(read)
-    return result
+    return resolved, read
 
 
 class OsvCheck:

@@ -294,14 +294,8 @@ def _needs(package: dict) -> set[str]:
     return {d["name"] for group in groups for d in group}
 
 
-def _uv(repo: _Repo, lock: str, found: dict[str, list[dict]]) -> None:
-    """uv solves a small project with only the packages around the change. Its answer replaces their entries."""
-    if not repo.tools.uv:
-        raise _Refused("The free program uv is not installed on this computer.")
-    original = repo.read(lock)
-    data, text = tomllib.loads(original), original.replace("\r\n", "\n")
-    if original not in (text, text.replace("\n", "\r\n")):
-        raise ValueError  # mixed line endings could not be kept
+def _published(data: dict) -> dict[str, dict]:
+    """The packages of a uv.lock that come from PyPI in one version."""
     if any(p["source"].keys() & {"git", "url", "path"} or any(map(_leads_away, _texts(p["source"]))) for p in data["package"]):
         raise _Refused("It takes packages from another folder or address, so RepoDoctor leaves it alone.")
     names = Counter(p["name"] for p in data["package"])
@@ -311,6 +305,18 @@ def _uv(repo: _Repo, lock: str, found: dict[str, list[dict]]) -> None:
             _VERSION.fullmatch(p["version"]) and all(map(_NAME.fullmatch, (p["name"], *p.get("optional-dependencies", {}))))
             for p in published.values()):
         raise ValueError
+    return published
+
+
+def _uv(repo: _Repo, lock: str, found: dict[str, list[dict]]) -> None:
+    """uv solves a small project with only the packages around the change. Its answer replaces their entries."""
+    if not repo.tools.uv:
+        raise _Refused("The free program uv is not installed on this computer.")
+    original = repo.read(lock)
+    data, text = tomllib.loads(original), original.replace("\r\n", "\n")
+    if original not in (text, text.replace("\n", "\r\n")):
+        raise ValueError  # mixed line endings could not be kept
+    published = _published(data)
     wanted = {name: fix for name, fix in _targets(found).items() if name in published}
     if not wanted:
         raise _Refused("It takes these packages from somewhere else than PyPI, or in more than one version.")
@@ -353,8 +359,14 @@ def _uv(repo: _Repo, lock: str, found: dict[str, list[dict]]) -> None:
     if not solved:
         raise _Refused("The fixed versions do not fit with the other packages of this project.")
 
-    # Now uv must accept the whole file. It sees the pyproject.toml files only, and has no network.
     changed = "\n[[package]]\n".join([head, *blocks])
+    _accept(repo, lock, data, changed)
+    _moved(repo, lock, {n: old[n] for n in solved}, {n: {published[n]["version"]} for n in solved})
+    repo.write(lock, changed.replace("\n", "\r\n") if "\r\n" in original else changed)
+
+
+def _accept(repo: _Repo, lock: str, data: dict, changed: str) -> None:
+    """uv must accept the whole new file. It sees the pyproject.toml files only, and has no network."""
     copy = repo.scratch()
     (copy / "uv.lock").write_bytes(changed.encode())
     folder = posixpath.dirname(lock)
@@ -369,8 +381,6 @@ def _uv(repo: _Repo, lock: str, found: dict[str, list[dict]]) -> None:
         (copy / member / "pyproject.toml").write_bytes(manifest.encode())
     if _run_uv(repo, copy, "lock", "--check", "--offline").exit_code != 0:
         raise _Refused("uv did not accept the changed file. It may already be out of date. Run uv lock yourself.")
-    _moved(repo, lock, {n: old[n] for n in solved}, {n: {published[n]["version"]} for n in solved})
-    repo.write(lock, changed.replace("\n", "\r\n") if "\r\n" in original else changed)
 
 
 def _next(version: str) -> str:

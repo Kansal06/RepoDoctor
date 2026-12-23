@@ -5,6 +5,7 @@ import re
 import unicodedata
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
+from functools import cached_property
 from pathlib import Path
 from urllib.parse import quote, unquote
 
@@ -129,81 +130,124 @@ def _folder(paths, name):
     return not name or index < len(paths) and paths[index].startswith(name + "/")
 
 
+class _Tree:
+    """What the repository holds, to look up where a link leads."""
+
+    def __init__(self, job: dict) -> None:
+        self.files = set(job["tree"])
+        self.ordered = sorted(self.files)
+        self.endings = {p.rpartition(".")[2].lower() for p in self.files}
+        self.folded = defaultdict(list)
+        for p in self.ordered:
+            self.folded[p.casefold()].append(p)
+        self.folded_ordered = sorted(self.folded)
+        self.modules = sorted(p + "/" for p in job["submodules"])
+
+    def has(self, dest):
+        return dest in self.files or _folder(self.ordered, dest)
+
+    def has_in_any_case(self, dest):
+        return dest.casefold() in self.folded or _folder(self.folded_ordered, dest.casefold())
+
+    def in_submodule(self, dest):
+        index = bisect_right(self.modules, dest) - 1
+        return index >= 0 and dest.startswith(self.modules[index])
+
+
+class _Page:
+    def __init__(self, anchors, headings) -> None:
+        self.anchors, self.headings = anchors, headings
+
+    @cached_property
+    def folded(self):
+        return {a.casefold() for a in self.anchors}
+
+
+def _destination(path, name):
+    """The path that a link leads to, or None when it leaves the repository."""
+    if not name:
+        return path
+    dest = posixpath.normpath(name.lstrip("/") if name.startswith("/") else posixpath.join(posixpath.dirname(path), name))
+    if dest == ".." or dest.startswith("../"):
+        return None
+    return "" if dest == "." else dest
+
+
+def _missing_file(tree, pages, path, url, dest):
+    """Whether only the letter case is wrong, and the link that was probably meant."""
+    raw, _, fragment = url.partition("#")
+    case = tree.has_in_any_case(dest)
+    web = None if case else _WEB.fullmatch(url)
+    if web and (web[1] or web[2]).lower() not in tree.endings:
+        return case, "https://" + url
+    better = _path(path, raw, dest, real := tree.folded.get(dest.casefold(), []))
+    if better:
+        better += "".join(raw.partition("?")[1:])
+        if fragment:  # without its heading it would still not lead anywhere
+            page = pages.get(real[0])
+            slug = page and _heading(unquote(fragment), page.anchors, page.headings)
+            better = slug and f"{better}#{slug}"
+    return case, better
+
+
+def _missing_anchor(page, raw, anchor):
+    short = anchor.removeprefix("user-content-")
+    if anchor in page.anchors or short in page.anchors:
+        return None
+    better = _heading(short, page.anchors, page.headings)
+    return "missing-anchor", anchor.casefold() in page.folded or short.casefold() in page.folded, better and f"{raw}#{better}"
+
+
+def _check(tree, pages, path, url):
+    """What is wrong with one link: (reason, only the letter case, better link). None when nothing is.
+
+    "external" is a web address, and "unread" leads to a heading of a document that could not be read."""
+    if url.startswith("//") or re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:", url):
+        return "external"
+    raw, _, fragment = url.partition("#")
+    name = unquote(raw.partition("?")[0])
+    dest = _destination(path, name)
+    if dest is None:
+        return None
+    if not tree.has(dest):
+        if name.startswith("../") and _TEMPLATE.search(path) or tree.in_submodule(dest):
+            return None
+        return "missing-file", *_missing_file(tree, pages, path, url, dest)
+    anchor = unquote(fragment)
+    # Browsers scroll to the start for "top", and GitHub gives the README box the id "readme".
+    if anchor.lower() in ("", "top", "readme") or re.fullmatch(r"L\d+(?:C\d+)?(?:-L\d+(?:C\d+)?)?", anchor):
+        return None
+    if not dest.lower().endswith(child.MARKDOWN) or dest not in tree.files or dest + "/" in tree.modules:
+        return None
+    return _missing_anchor(pages[dest], raw, anchor) if dest in pages else "unread"
+
+
 def analyse(root: Path, job: dict) -> dict:
     # CommonMark parses links in table rows without expanding a sparse table into cells.
     parser = MarkdownIt("commonmark", {"store_labels": True}).enable("strikethrough")
     # Nothing is rendered. Preserve destinations and count even schemes unsafe for HTML.
     parser.normalizeLink = lambda url: url
     parser.validateLink = lambda url: True
-    anchors, targets, headings = {}, {}, {}
+    pages, targets = {}, {}
     for path in job["paths"]:
         parsed = child.parse(root, path, parser)
         if parsed is not None:
-            anchors[path], targets[path], headings[path] = _document(parsed)
+            anchors, targets[path], headings = _document(parsed)
+            pages[path] = _Page(anchors, headings)
 
-    tree = set(job["tree"])
-    ordered = sorted(tree)
-    endings = {p.rpartition(".")[2].lower() for p in tree}
-    folded = defaultdict(list)
-    for p in ordered:
-        folded[p.casefold()].append(p)
-    folded_ordered = sorted(folded)
-    modules = sorted(p + "/" for p in job["submodules"])
-    folded_anchors = {}
+    tree = _Tree(job)
     findings, analysed = [], []
     external = 0
     for path, links in targets.items():
         complete = True
         for target, lines in links.items():
-            url = target.strip()
-            if url.startswith("//") or re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:", url):
+            wrong = _check(tree, pages, path, target.strip())
+            if wrong == "external":
                 external += len(lines)
-                continue
-            raw, _, fragment = url.partition("#")
-            name = unquote(raw.partition("?")[0])
-            dest = path
-            if name:
-                joined = name.lstrip("/") if name.startswith("/") else posixpath.join(posixpath.dirname(path), name)
-                dest = posixpath.normpath(joined)
-                if dest == ".." or dest.startswith("../"):
-                    continue
-                if dest == ".":
-                    dest = ""
-            if dest not in tree and not _folder(ordered, dest):
-                if name.startswith("../") and _TEMPLATE.search(path):
-                    continue
-                index = bisect_right(modules, dest) - 1
-                if index >= 0 and dest.startswith(modules[index]):
-                    continue
-                case = dest.casefold() in folded or _folder(folded_ordered, dest.casefold())
-                web = None if case else _WEB.fullmatch(url)
-                if web and (web[1] or web[2]).lower() not in endings:
-                    better = "https://" + url
-                elif better := _path(path, raw, dest, real := folded.get(dest.casefold(), [])):
-                    better += "".join(raw.partition("?")[1:])
-                    if fragment:  # without its heading it would still not lead anywhere
-                        slug = _heading(unquote(fragment), anchors.get(real[0], ()), headings.get(real[0], ()))
-                        better = slug and f"{better}#{slug}"
-                findings.extend([path, line, target, "missing-file", case, better] for line in lines)
-                continue
-            anchor = unquote(fragment)
-            # Browsers scroll to the start for "top", and GitHub gives the README box the id "readme".
-            if anchor.lower() in ("", "top", "readme") or re.fullmatch(r"L\d+(?:C\d+)?(?:-L\d+(?:C\d+)?)?", anchor):
-                continue
-            if not dest.lower().endswith(child.MARKDOWN) or dest not in tree or dest + "/" in modules:
-                continue
-            if dest not in anchors:
+            elif wrong == "unread":
                 complete = False
-                continue
-            short = anchor.removeprefix("user-content-")
-            if anchor in anchors[dest] or short in anchors[dest]:
-                continue
-            if dest not in folded_anchors:
-                folded_anchors[dest] = {a.casefold() for a in anchors[dest]}
-            case = anchor.casefold() in folded_anchors[dest] or short.casefold() in folded_anchors[dest]
-            better = _heading(short, anchors[dest], headings[dest])
-            better = better and f"{raw}#{better}"
-            findings.extend([path, line, target, "missing-anchor", case, better] for line in lines)
+            elif wrong:
+                findings.extend([path, line, target, *wrong] for line in lines)
         if complete:
             analysed.append(path)
     return {"analysed": analysed, "findings": findings, "external": external}

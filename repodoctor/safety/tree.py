@@ -269,6 +269,16 @@ def _sensitive(place: str) -> bool:
     return bool(_DRIVE.match(place) or _SENSITIVE.match(posixpath.normpath(place)))
 
 
+def _link_name(path: str, targets: dict[str, str], any_case: dict[str, str], paths: list[str]) -> str:
+    """The name of the link that `path` means, also when only the case differs. Otherwise `path` itself."""
+    other = any_case.get(path.casefold())
+    if path in targets or not other:
+        return path
+    i, j = bisect_left(paths, path), bisect_left(paths, path + "/")
+    exists = i < len(paths) and paths[i] == path or j < len(paths) and paths[j].startswith(path + "/")
+    return path if exists else other
+
+
 def _follow(targets: dict[str, str], paths: list[str]) -> tuple[dict[str, bool], list[str], int]:
     """Follow every link by name only, the way an operating system does, each link once.
 
@@ -283,10 +293,6 @@ def _follow(targets: dict[str, str], paths: list[str]) -> tuple[dict[str, bool],
     circular: dict[str, None] = {}
     any_case = {path.casefold(): path for path in reversed(targets)}
     steps = 0
-
-    def exists(path: str) -> bool:
-        i, j = bisect_left(paths, path), bisect_left(paths, path + "/")
-        return i < len(paths) and paths[i] == path or j < len(paths) and paths[j].startswith(path + "/")
 
     for start in targets:
         at, _, name = start.rpartition("/")
@@ -313,8 +319,7 @@ def _follow(targets: dict[str, str], paths: list[str]) -> tuple[dict[str, bool],
                 outside[link] = _sensitive("/" + "/".join(reversed(todo[base:])).lstrip("/"))
                 break
             path = f"{at}/{part}" if at else part
-            if path not in targets and (other := any_case.get(path.casefold())) and not exists(path):
-                path = other
+            path = _link_name(path, targets, any_case, paths)
             if path not in targets:
                 at = path
             elif path not in ends:

@@ -272,58 +272,80 @@ def _follow(blob: Blob, log: Log, command: str, tool: str, subject: str, scripts
         if not file.endswith((".json", ".node")):
             _want(blob, log, [f"{folder}/{file}"], tool, subject)
     for part in parts:
-        words = [w for w in WORDS.split(part) if w]
-        while words and (words[0] in PREFIXES or words[0].startswith("-") or re.match(r"\w{1,99}=", words[0])):
-            words.pop(0)
-        if not words or words[0] in ("echo", "printf") and "$(" not in part and "`" not in part:
+        words = _command_words(part)
+        if not words or tool == "composer" and _composer_step(blob, log, words, subject, entries):
             continue
-        if tool == "composer":
-            if method := CLASS_METHOD.fullmatch(words[0]):
-                _want(blob, log, [f"*/{method[1]}.php"], tool, subject, needed=False)  # or a class of a dependency
-                continue
-            if words[0].startswith("@"):
-                words[0] = words[0][1:]
-                if words[0] not in ("php", "composer", "putenv"):
-                    entries.append(words[0])
-                    continue
-        files, modules = [], []
         if words[0] == "cd" and len(words) > 1:
             if len(folders) < 9:
                 folders.append(f"{folders[-1]}/{words[1]}")
             continue
+        files = []
         if words[0] in ("make", "gmake", "rake"):
             log.gap(CONTROL, UNREAD)
         elif words[0] == "." and len(words) > 1:
             files.append(words[1])
         elif PATH.fullmatch(words[0]):
             files.append(words[0])
-        for i, word in enumerate(words):
-            program = word.replace("\\", "/").rpartition("/")[2].removesuffix(".exe").rstrip("0123456789.")
-            if program in SCRIPT_RUNNERS:
-                known = scripts if (program == "composer") == (tool == "composer") else None
-                named = [w for w in words[i + 1:] if w in known] if known else []
-                entries += named
-                # The entry of another package.json. This inspector sees one file at a time.
-                if "run" in words[i + 1:-1] and (len(folders) > 1 or not named and (
-                        known is None or any(w.startswith("-") for w in words[i + 1:]))):
-                    if program != "bun" or not PATH.fullmatch(words[-1]):
-                        log.gap(CONTROL, UNREAD)
-                if named or program != "bun":
-                    break
-            if program in RUNNERS:
-                runners += 1
-                if runners > MAX_PARTS:
-                    log.gap(CONTROL, UNREAD)
-                    return entries
-                found, module = _arguments(program, words[i + 1:], sure=i == 0)
-                files += found
-                modules += module
-        for file in files:
+        found, modules, runners = _programs(log, words, tool, scripts, len(folders) > 1, runners, entries)
+        if runners > MAX_PARTS:
+            log.gap(CONTROL, UNREAD)
+            return entries
+        for file in files + found:
             if not ELSEWHERE.match(file):
                 _want(blob, log, [f"{f}/{file}" for f in folders], tool, subject)
         for module in modules:
             _want(blob, log, [f"{f}/{module.replace('.', '/')}" for f in folders], tool, subject, needed=False)
     return entries
+
+
+def _command_words(part: str) -> list[str]:
+    """The words from the program on. Empty when the command only prints text."""
+    words = [w for w in WORDS.split(part) if w]
+    while words and (words[0] in PREFIXES or words[0].startswith("-") or re.match(r"\w{1,99}=", words[0])):
+        words.pop(0)
+    prints = words and words[0] in ("echo", "printf") and "$(" not in part and "`" not in part
+    return [] if prints else words
+
+
+def _composer_step(blob: Blob, log: Log, words: list[str], subject: str, entries: list[str]) -> bool:
+    """Whether this is a PHP method or another script entry, and no command."""
+    if method := CLASS_METHOD.fullmatch(words[0]):
+        _want(blob, log, [f"*/{method[1]}.php"], "composer", subject, needed=False)  # or a class of a dependency
+        return True
+    if words[0].startswith("@"):
+        words[0] = words[0][1:]
+        if words[0] not in ("php", "composer", "putenv"):
+            entries.append(words[0])
+            return True
+    return False
+
+
+def _programs(log: Log, words: list[str], tool: str, scripts: dict | None, moved: bool, runners: int,
+              entries: list[str]) -> tuple[list[str], list[str], int]:
+    """The files and Python modules that the programs of a command get, and how many programs ran so far.
+    Adds the script entries that it runs to `entries`."""
+    files, modules = [], []
+    for i, word in enumerate(words):
+        after = words[i + 1:]
+        program = word.replace("\\", "/").rpartition("/")[2].removesuffix(".exe").rstrip("0123456789.")
+        if program in SCRIPT_RUNNERS:
+            known = scripts if (program == "composer") == (tool == "composer") else None
+            named = [w for w in after if w in known] if known else []
+            entries += named
+            # The entry of another package.json. This inspector sees one file at a time.
+            elsewhere = "run" in after[:-1] and (moved or not named and (known is None or any(w.startswith("-") for w in after)))
+            if elsewhere and (program != "bun" or not PATH.fullmatch(words[-1])):
+                log.gap(CONTROL, UNREAD)
+            if named or program != "bun":
+                break
+        if program in RUNNERS:
+            runners += 1
+            if runners > MAX_PARTS:
+                break
+            found, module = _arguments(program, after, sure=i == 0)
+            files += found
+            modules += module
+    return files, modules, runners
 
 
 def _arguments(program: str, words: list[str], sure: bool) -> tuple[list[str], list[str]]:
@@ -654,35 +676,40 @@ def _called(func: ast.expr) -> str:
     return ""
 
 
+def _links(node: ast.AST) -> list[tuple[list[ast.expr], ast.expr]]:
+    """(targets, value) for everything in this node that gives a value to a name or a file."""
+    links: list[tuple[list[ast.expr], ast.expr]] = []
+    if isinstance(node, ast.Assign):
+        links.append((node.targets, node.value))
+    elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and node.value:
+        links.append(([node.target], node.value))
+    elif isinstance(node, (ast.For, ast.comprehension)):
+        links.append(([node.target], node.iter))
+    elif isinstance(node, ast.withitem) and node.optional_vars:
+        links.append(([node.optional_vars], node.context_expr))
+        opened = node.context_expr
+        if isinstance(opened, ast.Call) and _called(opened.func) == "open" and opened.args:
+            links.append((opened.args[:1], node.optional_vars))  # what is written to f is in the file
+    elif isinstance(node, ast.FunctionDef):
+        links += [([ast.Name(node.name)], r.value) for r in ast.walk(node) if isinstance(r, ast.Return) and r.value]
+    elif isinstance(node, ast.Call):
+        last = _called(node.func).rpartition(".")[2]
+        if last == "urlretrieve" and len(node.args) > 1:
+            links.append(([node.args[1]], node))
+        elif last in ("write", "write_bytes", "write_text") and node.args and isinstance(node.func, ast.Attribute):
+            target = node.func.value
+            if isinstance(target, ast.Call) and target.args:  # open(path, "wb").write(data)
+                target = target.args[0]
+            links.append(([target], node.args[0]))
+    return links
+
+
 def _origins(nodes: list[ast.AST]) -> dict[str, set]:
     """name (or literal file name) -> where its value came from: downloaded, decoded or a secret.
 
     shortcut: one table for the whole file, without scopes. Enough for a setup.py, not for a program.
     """
-    links: list[tuple[list[ast.expr], ast.expr]] = []
-    for node in nodes:
-        if isinstance(node, ast.Assign):
-            links.append((node.targets, node.value))
-        elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and node.value:
-            links.append(([node.target], node.value))
-        elif isinstance(node, (ast.For, ast.comprehension)):
-            links.append(([node.target], node.iter))
-        elif isinstance(node, ast.withitem) and node.optional_vars:
-            links.append(([node.optional_vars], node.context_expr))
-            opened = node.context_expr
-            if isinstance(opened, ast.Call) and _called(opened.func) == "open" and opened.args:
-                links.append((opened.args[:1], node.optional_vars))  # what is written to f is in the file
-        elif isinstance(node, ast.FunctionDef):
-            links += [([ast.Name(node.name)], r.value) for r in ast.walk(node) if isinstance(r, ast.Return) and r.value]
-        elif isinstance(node, ast.Call):
-            last = _called(node.func).rpartition(".")[2]
-            if last == "urlretrieve" and len(node.args) > 1:
-                links.append(([node.args[1]], node))
-            elif last in ("write", "write_bytes", "write_text") and node.args and isinstance(node.func, ast.Attribute):
-                target = node.func.value
-                if isinstance(target, ast.Call) and target.args:  # open(path, "wb").write(data)
-                    target = target.args[0]
-                links.append(([target], node.args[0]))
+    links = [link for node in nodes for link in _links(node)]
     names: dict[str, set] = {}
     for _ in range(6):  # each round follows one more step
         changed = False

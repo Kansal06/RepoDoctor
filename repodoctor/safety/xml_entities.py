@@ -106,6 +106,72 @@ def inspect(blob: Blob, log: Log, budget: Budget, visit: Visit) -> None:
         log.gap("xml", "The entity declarations of an XML file are badly formed and could not be read completely.")
 
 
+class _Declarations:
+    """What expat reports up to the first element."""
+
+    def __init__(self, data: bytes, encoding: str | None, is_dtd: bool) -> None:
+        self.data, self.encoding, self.is_dtd = data, encoding, is_dtd
+        self.entities: dict[str, str] = {}
+        self.attributes: dict[tuple[str, str], int] = {}
+        self.addresses: list[str] = []
+        self.error: int | None = 0
+        self.at = 0
+        self.declared_encoding: str | None = None
+        self.unread = is_dtd
+        self.parsers = [expat.ParserCreate(None if is_dtd else encoding)]
+
+    def _declaration(self, _version, name, _standalone):
+        self.declared_encoding = name
+
+    def _declared(self, name, is_parameter, value, _base, system, _public, notation):
+        if value is not None and not is_parameter:
+            self.entities.setdefault(name, value)
+        elif value is None and notation is None:
+            self.addresses.append(system or "")
+
+    def _attribute(self, element, name, _type, default, _required):
+        self.attributes.setdefault((element, name), len(default or ""))
+
+    def _skipped(self, *_):
+        self.error = 11  # an unknown parameter entity: expat ignores the declarations after it
+
+    def _stop(self, *_):
+        self.at = self.parsers[0].CurrentByteIndex
+        raise _Stop
+
+    def _external_file(self, context, *_):
+        content, self.unread = self.data if self.unread else b"", False
+        if not content:
+            self.addresses.append("")
+        override = [self.encoding] if content and self.encoding else []
+        self.parsers.append(self.parsers[-1].ExternalEntityParserCreate(context, *override))
+        self.parsers[-1].Parse(content, True)
+        self.parsers.pop()
+        return 1
+
+    def read(self) -> None:
+        parser = self.parsers[0]
+        parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_ALWAYS)
+        parser.XmlDeclHandler = self._declaration
+        parser.EntityDeclHandler = self._declared
+        parser.AttlistDeclHandler = self._attribute
+        parser.SkippedEntityHandler = self._skipped
+        parser.ExternalEntityRefHandler = self._external_file
+        parser.EndDoctypeDeclHandler = parser.StartElementHandler = self._stop
+        try:
+            # With standalone, expat reads on after a parameter entity that another file would declare.
+            parser.Parse(b'<?xml version="1.0" standalone="yes"?><!DOCTYPE a SYSTEM "a"><a/>' if self.is_dtd else self.data, True)
+        except _Stop:
+            pass
+        except expat.ExpatError as e:
+            self.error = e.code
+            if e.code not in (18, 19) and self.is_dtd and _SGML.match(
+                    self.data, max(0, self.data.rfind(b"<!", 0, self.parsers[-1].ErrorByteIndex + 1))):
+                self.error = None
+        except (LookupError, ValueError):  # from Python's codecs, for the declared encoding
+            self.error = 18
+
+
 def _read(data: bytes, start: int, is_dtd: bool) -> tuple[dict[str, str], dict[str, int], list[str], str, int | None]:
     """General entities with their text, the size of the default attributes of each element (as "<name"),
     the addresses of external entities (and an empty one for an external DTD), the text after the DOCTYPE, and expat's error code: 0 when the
@@ -115,76 +181,16 @@ def _read(data: bytes, start: int, is_dtd: bool) -> tuple[dict[str, str], dict[s
         data = data[start:]  # white space before the XML declaration is an error, but some parsers accept it
     # An encoding that expat does not know, or a wrongly declared one, is read again byte by byte.
     for encoding in (None, "ISO-8859-1"):
-        entities: dict[str, str] = {}
-        attributes: dict[tuple[str, str], int] = {}
-        addresses: list[str] = []
-        error = at = 0
-        declared_encoding = None
-        unread = is_dtd
-        parsers = [expat.ParserCreate(None if is_dtd else encoding)]
-
-        def declaration(_version, name, _standalone):
-            nonlocal declared_encoding
-            declared_encoding = name
-
-        def declared(name, is_parameter, value, _base, system, _public, notation):
-            if value is not None and not is_parameter:
-                entities.setdefault(name, value)  # noqa: B023  these functions only live as long as the parser
-            elif value is None and notation is None:
-                addresses.append(system or "")  # noqa: B023
-
-        def attribute(element, name, _type, default, _required):
-            attributes.setdefault((element, name), len(default or ""))  # noqa: B023
-
-        def skipped(*_):
-            nonlocal error
-            error = 11  # an unknown parameter entity: expat ignores the declarations after it
-
-        def stop(*_):
-            nonlocal at
-            at = parsers[0].CurrentByteIndex  # noqa: B023
-            raise _Stop
-
-        def external_file(context, *_):
-            nonlocal unread
-            content, unread = data if unread else b"", False
-            if not content:
-                addresses.append("")  # noqa: B023
-            override = [encoding] if content and encoding else []  # noqa: B023
-            parsers.append(parsers[-1].ExternalEntityParserCreate(context, *override))  # noqa: B023
-            parsers[-1].Parse(content, True)  # noqa: B023
-            parsers.pop()  # noqa: B023
-            return 1
-
-        parser = parsers[0]
-        parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_ALWAYS)
-        parser.XmlDeclHandler = declaration
-        parser.EntityDeclHandler = declared
-        parser.AttlistDeclHandler = attribute
-        parser.SkippedEntityHandler = skipped
-        parser.ExternalEntityRefHandler = external_file
-        parser.EndDoctypeDeclHandler = parser.StartElementHandler = stop
-        try:
-            # With standalone, expat reads on after a parameter entity that another file would declare.
-            parser.Parse(b'<?xml version="1.0" standalone="yes"?><!DOCTYPE a SYSTEM "a"><a/>' if is_dtd else data, True)
-        except _Stop:
-            pass
-        except expat.ExpatError as e:
-            error = e.code
-            if error in (18, 19):  # unknown or incorrect encoding
-                continue
-            if is_dtd and _SGML.match(data, max(0, data.rfind(b"<!", 0, parsers[-1].ErrorByteIndex + 1))):
-                error = None
-        except (LookupError, ValueError):  # from Python's codecs, for the declared encoding
-            error = 18
-            continue
-        break
+        doc = _Declarations(data, encoding, is_dtd)
+        doc.read()
+        if doc.error not in (18, 19):  # unknown or incorrect encoding
+            break
     defaults: Counter[str] = Counter()
-    for (element, _), size in attributes.items():
+    for (element, _), size in doc.attributes.items():
         defaults["<" + element] += size
-    codec = ("utf-16-be" if start % 2 else "utf-16-le") if utf16 else encoding or declared_encoding or "utf-8"
-    body = data[at:].decode(codec, "replace") if at and not is_dtd else ""
-    return entities, defaults, addresses, body, error
+    codec = ("utf-16-be" if start % 2 else "utf-16-le") if utf16 else encoding or doc.declared_encoding or "utf-8"
+    body = data[doc.at:].decode(codec, "replace") if doc.at and not is_dtd else ""
+    return doc.entities, defaults, doc.addresses, body, doc.error
 
 
 def _is_complete(body: str) -> bool:

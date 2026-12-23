@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import tempfile
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -72,6 +73,64 @@ def probe(exe: Path | None, cancel: process.Cancel | None = None) -> Probe:
     return Probe(version)
 
 
+@dataclass
+class _Output:
+    """What ClamAV said about each file, and its summary."""
+    seen: set[str] = field(default_factory=set)
+    found: set[str] = field(default_factory=set)
+    cut: set[str] = field(default_factory=set)
+    empty: set[str] = field(default_factory=set)
+    summary: dict[str, str] = field(default_factory=dict)
+    strange: bool = False
+
+    def number(self, key: str) -> int:
+        text = self.summary.get(key, "")
+        return int(text) if re.fullmatch(r"[0-9]{1,12}", text) else -1
+
+
+def _read(text: str, names: dict[str, str], log: Log) -> _Output:
+    out = _Output()
+    in_summary = False
+    for line in text.splitlines():
+        line = line.strip()
+        if in_summary:
+            key, _, value = line.partition(": ")
+            out.summary[key] = value
+        elif _SUMMARY.fullmatch(line):
+            in_summary = True
+        elif (m := _VERDICT.fullmatch(line)) and m[1] in names:
+            name, plain, signature = m.groups()
+            if signature:
+                out.found.add(name)
+                if signature.startswith("Heuristics.Limits.Exceeded"):
+                    out.cut.add(name)
+                else:
+                    _report(signature, names[name], log)
+            (out.empty if plain == "Empty file" else out.seen).add(name)
+        elif line and not _NOISE.fullmatch(line):
+            out.strange = True
+    return out
+
+
+def _problem(done: process.Result, out: _Output) -> str | None:
+    """Why the results cannot be trusted completely."""
+    if done.outcome != "exited":
+        return STOPPED.get(done.outcome, "ClamAV was stopped before it finished.")
+    if out.number("Known viruses") < 1:
+        return "ClamAV did not show that it loaded any signatures."
+    if out.summary.get("Total errors", "0") != "0":  # one unreadable file is enough for exit code 2
+        return "ClamAV reported errors while reading files."
+    if done.exit_code not in (0, 1):
+        return "ClamAV stopped with an error."
+    if out.strange:
+        return "ClamAV printed a warning, so it may not have read everything."
+    if out.number("Scanned files") != len(out.seen):
+        return "The number of files ClamAV read does not match its results."
+    if out.number("Infected files") != len(out.found) or done.exit_code != bool(out.found):
+        return "ClamAV's results and its summary disagree."
+    return None
+
+
 def scan(exe: Path, folder: Path, names: dict[str, str], *, scratch: Path, env: dict[str, str],
          cancel: process.Cancel, log: Log) -> str | None:
     """Scan the files in `folder` and return how ClamAV ended. `names` maps each file name there to its path in the repository."""
@@ -99,64 +158,18 @@ def scan(exe: Path, folder: Path, names: dict[str, str], *, scratch: Path, env: 
         cwd=temp, env=env, out_dir=scratch, name="clamav", cancel=cancel.within(limits.SAFETY_TIMEOUT),
     )
     # Read whatever there is, also after a timeout: malware that was found stays found.
-    seen: set[str] = set()
-    found: set[str] = set()
-    cut: set[str] = set()
-    empty: set[str] = set()
-    summary: dict[str, str] = {}
-    in_summary = strange = False
-    for line in (done.stderr.read_text("utf-8", "replace") + "\n" + done.stdout.read_text("utf-8", "replace")).splitlines():
-        line = line.strip()
-        if in_summary:
-            key, _, value = line.partition(": ")
-            summary[key] = value
-        elif _SUMMARY.fullmatch(line):
-            in_summary = True
-        elif (m := _VERDICT.fullmatch(line)) and m[1] in names:
-            name, plain, signature = m.groups()
-            if signature:
-                found.add(name)
-                if signature.startswith("Heuristics.Limits.Exceeded"):
-                    cut.add(name)
-                else:
-                    _report(signature, names[name], log)
-            if plain == "Empty file":
-                empty.add(name)
-            else:
-                seen.add(name)
-        elif line and not _NOISE.fullmatch(line):
-            strange = True
-
-    def number(key: str) -> int:
-        text = summary.get(key, "")
-        return int(text) if re.fullmatch(r"[0-9]{1,12}", text) else -1
-
-    if done.outcome != "exited":
-        problem = STOPPED.get(done.outcome, "ClamAV was stopped before it finished.")
-    elif number("Known viruses") < 1:
-        problem = "ClamAV did not show that it loaded any signatures."
-    elif summary.get("Total errors", "0") != "0":  # one unreadable file is enough for exit code 2
-        problem = "ClamAV reported errors while reading files."
-    elif done.exit_code not in (0, 1):
-        problem = "ClamAV stopped with an error."
-    elif strange:
-        problem = "ClamAV printed a warning, so it may not have read everything."
-    elif number("Scanned files") != len(seen):
-        problem = "The number of files ClamAV read does not match its results."
-    elif number("Infected files") != len(found) or done.exit_code != bool(found):
-        problem = "ClamAV's results and its summary disagree."
-    else:
-        problem = None
+    out = _read(done.stderr.read_text("utf-8", "replace") + "\n" + done.stdout.read_text("utf-8", "replace"), names, log)
+    problem = _problem(done, out)
 
     # ClamAV does not count empty files. Believe "Empty file" only for a file that really is empty.
-    empty = {n for n in empty if (folder / n).is_file() and (folder / n).stat().st_size == 0}
-    unread = len(names.keys() - seen - empty)
+    empty = {n for n in out.empty if (folder / n).is_file() and (folder / n).stat().st_size == 0}
+    unread = len(names.keys() - out.seen - empty)
     for _ in range(unread or bool(problem)):
         log.gap("malware", problem or "ClamAV gave no result for some files.")
-    for _ in cut:
+    for _ in out.cut:
         log.gap("malware", "ClamAV reached a limit before it had read the whole file.")
-    if number("Known viruses") > 0:
-        log.checked["malware"] += len(seen - cut)
+    if out.number("Known viruses") > 0:
+        log.checked["malware"] += len(out.seen - out.cut)
 
 
 def _report(signature: str, path: str, log: Log) -> None:
