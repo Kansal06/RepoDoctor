@@ -62,12 +62,15 @@ class RuffCheck:
             if r.rule_id == "C901":  # not a problem, but the score counts it
                 complicated.append((r.path, r.start_line))
                 continue
+            # Ruff also reports a command that is a fixed text, and says itself that it seems safe.
+            if rules.left_out(f"ruff:{r.rule_id}", r.path) or "seems safe" in (r.message or ""):
+                continue
             if r.rule_id == "invalid-syntax":
                 broken.add(r.path)
             title = _title(r.rule_id, r.rule_url)
             findings.append(RawFinding(
                 rule_id=f"ruff:{r.rule_id}", title=title, severity=rules.severity(f"ruff:{r.rule_id}"),
-                confidence="high" if r.rule_id == "invalid-syntax" else "medium",
+                confidence="high" if r.rule_id == "invalid-syntax" else "low" if r.rule_id == "S608" else "medium",
                 message=r.message or title, remediation=_FIX.get(r.rule_id, _GENERAL),
                 path=r.path, start_line=r.start_line, end_line=r.end_line, help_url=r.rule_url,
                 details={"fixable": _removable(r.message or "")} if r.rule_id == "F401" else {},
@@ -81,7 +84,7 @@ class RuffCheck:
             problem = ("tool_warning", "Ruff reported something about files that are not in this scan.")
         elif opened != requested:
             problem = ("coverage_unverified", f"Ruff opened {len(opened & requested)} of {len(paths)} files.")
-        notes = ["Rules: likely bugs and unused code (E9, F and B). Style is not checked."]
+        notes = ["Rules: likely bugs, unused code and security mistakes. Style is not checked."]
         if any(p.lower().endswith(".ipynb") for p in ctx.inventory.by_path):
             notes.append("Jupyter notebooks are not covered.")
         result = base.conclude(
@@ -122,4 +125,12 @@ _FIX = {
     "B006": "Use None as the default and create the value inside the function.",
     "B904": "Raise with \"from err\", or \"from None\", so the original cause is clear.",
     "B905": "Pass strict=True or strict=False to zip().",
+    "S113": "Pass a timeout, or the program can wait forever.",
+    "S301": "Only load data that your own program wrote. For everything else use a format such as JSON.",
+    "S307": "Use ast.literal_eval() for simple values, or read the value in another way.",
+    "S324": "Use SHA-256. If this is not about security, pass usedforsecurity=False.",
+    "S501": "Remove verify=False, so the program notices a false server.",
+    "S506": "Use yaml.safe_load().",
+    "S602": "Pass the command as a list and remove shell=True.",
+    "S608": "Pass the values as parameters. Names of tables may only come from your own fixed list.",
 }

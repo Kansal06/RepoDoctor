@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import re
 
-VERSION = "3"
+VERSION = "4"
 
 # Unused or redundant code. Every other Ruff, ESLint or PMD rule we enable is a likely bug: medium.
 _LOW_RUFF = {
     "F401", "F504", "F522", "F523", "F541", "F811", "F841", "F842",
-    "B005", "B007", "B009", "B010", "B011", "B013", "B014", "B018", "B904", "B905",
+    "S113", "S324", "B005", "B007", "B009", "B010", "B011", "B013", "B014", "B018", "B904", "B905",
 }
 _LOW_ESLINT = {
     "@typescript-eslint/no-unused-vars", "no-empty", "no-extra-boolean-cast", "no-regex-spaces",
@@ -20,6 +20,10 @@ _LOW_PMD = {
     "EmptyCatchBlock", "EmptyControlStatement", "PreserveStackTrace", "UnnecessaryBooleanAssertion", "UnnecessaryImport",
     "UnusedLabel", "UnusedLocalVariable", "UnusedPrivateField", "UnusedPrivateMethod",
 }
+# Code that an attacker may be able to misuse
+_SECURITY = re.compile(
+    r"ruff:S\d+|eslint:(no-eval|no-implied-eval|no-new-func|repodoctor/.+)"
+    r"|pmd:(HardCodedCryptoKey|InsecureCryptoIv|SqlInjection|CommandInjection)")
 _FIXED = {
     "readme:missing": "medium",
     "readme:section": "low",
@@ -43,6 +47,15 @@ def severity(rule_id: str) -> str:
     if tool == "pmd":
         return "low" if rule in _LOW_PMD else "medium"
     return _FIXED[rule_id]
+
+
+def security(rule_id: str) -> bool:
+    return _SECURITY.fullmatch(rule_id) is not None
+
+
+def left_out(rule_id: str, path: str) -> bool:
+    """Tests and examples do unsafe things on purpose, with values that nobody else can change."""
+    return security(rule_id) and _EXAMPLE_PATH.search(path) is not None
 
 
 def secret(rule: str, path: str) -> tuple[str, str]:
@@ -75,6 +88,8 @@ def why(rule_id: str, level: str) -> str:
     if tool in ("ruff", "eslint", "pmd"):
         if rule_id in ("ruff:invalid-syntax", "eslint:syntax"):
             return "This file cannot run as it is, and the rest of it could not be checked."
+        if security(rule_id):
+            return "Someone may be able to misuse this if a value in it comes from a user, a file or the internet."
         if level == "low":
             return "This code is unused, redundant or unclear. It makes the file harder to read and can hide a mistake."
         return "This is likely a bug: the code can fail or do something other than intended."

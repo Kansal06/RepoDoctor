@@ -13,6 +13,9 @@ _REMEDIATION = {
     "syntax": "Correct the syntax at the reported line and check the file again.",
     _UNUSED: "Use the variable or remove the unused declaration.",
     "no-debugger": "Remove the debugger statement.",
+    "no-eval": "Read the value in another way, for example with JSON.parse().",
+    "repodoctor/sql-injection": "Pass the values as parameters, with a placeholder such as ? or $1 in the SQL.",
+    "repodoctor/command-injection": "Use execFile() or spawn() with a list of arguments.",
 }
 
 
@@ -34,6 +37,8 @@ def _parse(data: dict, version: str, eligible: Eligible) -> CheckResult:
             _require(isinstance(docs["title"], str) and bool(docs["title"].strip()))
             if rule == _UNUSED:
                 _require(docs["url"] == "https://typescript-eslint.io/rules/no-unused-vars/")
+            elif rule.startswith("repodoctor/"):  # tools/eslint/security.mjs
+                _require(str(docs["url"]).startswith("https://cheatsheetseries.owasp.org/"))
             else:
                 _require(bool(re.fullmatch(r"[a-z][a-z0-9-]*", rule)))
                 _require(docs["url"] == f"https://eslint.org/docs/latest/rules/{rule}")
@@ -66,6 +71,8 @@ def _parse(data: dict, version: str, eligible: Eligible) -> CheckResult:
                 complicated.append((path, msg["line"]))
                 continue
             rule_id = f"eslint:{rule}"
+            if rules.left_out(rule_id, path):
+                continue
             findings.append(RawFinding(
                 rule_id=rule_id, title=metadata[rule]["title"], severity=rules.severity(rule_id),
                 confidence="high" if msg["fatal"] else "medium", message=msg["message"],

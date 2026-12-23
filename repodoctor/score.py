@@ -11,7 +11,7 @@ from .checks.readme import LICENSE
 from .inventory import language
 from .models import GAPS, SEVERITIES, USABLE, CheckResult, Inventory, Status
 
-VERSION = 2
+VERSION = 3
 # Share of the total in percent, and the category of the problems behind an area
 AREAS = {
     "security": (25, "Security"), "code": (20, "Code quality"), "tests": (15, None), "docs": (15, "Documentation"),

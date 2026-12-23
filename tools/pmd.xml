@@ -39,6 +39,32 @@
   <rule ref="category/java/multithreading.xml/UnsynchronizedStaticFormatter"/>
   <rule ref="category/java/security.xml/HardCodedCryptoKey"/>
   <rule ref="category/java/security.xml/InsecureCryptoIv"/>
+  <!-- Text that is put together and then used as SQL or as a command, directly or from a variable of the same method. -->
+  <rule name="SqlInjection" language="java" message="This SQL is put together from text and values." class="net.sourceforge.pmd.lang.rule.xpath.XPathRule"
+        externalInfoUrl="https://cheatsheetseries.owasp.org/cheatsheets/Query_Parameterization_Cheat_Sheet.html">
+    <description>SQL put together from text</description><priority>2</priority>
+    <properties><property name="xpath"><value><![CDATA[
+//MethodCall[@MethodName = ('executeQuery', 'executeUpdate', 'execute', 'addBatch', 'prepareStatement', 'prepareCall',
+    'createQuery', 'createNativeQuery', 'query', 'queryForObject', 'queryForList', 'update')]
+  [some $text in (ArgumentList/*[1][self::InfixExpression],
+      for $name in ArgumentList/*[1][self::VariableAccess]/@Name
+        return ancestor::MethodDeclaration//VariableDeclarator[VariableId/@Name = $name]/InfixExpression)
+    satisfies $text[@Operator = '+' and @CompileTimeConstant = false()]
+      and matches(string-join($text/descendant::StringLiteral/@ConstValue, ' '),
+        '^\s*(select\s.*\sfrom|insert\s+into|update\s.*\sset|delete\s+from|(drop|alter|create)\s+table)(\s|$)', 'is')]
+    ]]></value></property></properties>
+  </rule>
+  <rule name="CommandInjection" language="java" message="This command is put together from text and values." class="net.sourceforge.pmd.lang.rule.xpath.XPathRule"
+        externalInfoUrl="https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html">
+    <description>Command put together from text</description><priority>2</priority>
+    <properties><property name="xpath"><value><![CDATA[
+//MethodCall[@MethodName = 'exec' and *[1][pmd-java:typeIs('java.lang.Runtime')]]
+  [some $text in (ArgumentList/*[1][self::InfixExpression],
+      for $name in ArgumentList/*[1][self::VariableAccess]/@Name
+        return ancestor::MethodDeclaration//VariableDeclarator[VariableId/@Name = $name]/InfixExpression)
+    satisfies $text[@Operator = '+' and @CompileTimeConstant = false()]]
+    ]]></value></property></properties>
+  </rule>
   <!-- Not a problem, but the score counts it. The number of a whole class is not used. -->
   <rule ref="category/java/design.xml/CyclomaticComplexity">
     <properties><property name="methodReportLevel" value="16"/><property name="classReportLevel" value="1000000"/></properties>

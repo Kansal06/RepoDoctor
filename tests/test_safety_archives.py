@@ -262,7 +262,7 @@ def test_overlapping_entries():
 
 def test_large_member_is_measured_but_not_read(monkeypatch):
     monkeypatch.setattr(limits, "SAFETY_MAX_MEMBER", 1000)
-    s = scan(zipped({"big": os.urandom(1001), "fits": os.urandom(1000)}))
+    s = scan(zipped({"big": bytes(1001), "fits": bytes(1000)}))
     assert s.rules == [] and s.members == ["fits"]
     assert set(s.log.gaps) == {"malware", "signature"}
     assert s.budget.left == MB - 2001

@@ -16,6 +16,8 @@ _FIX = {
     "UnusedLocalVariable": "Remove the variable, or use it.",
     "UnusedPrivateField": "Remove the field, or use it.",
     "UnusedPrivateMethod": "Remove the method, or use it.",
+    "SqlInjection": "Use a PreparedStatement with ? in the SQL, and set the values.",
+    "CommandInjection": "Use a ProcessBuilder with a list of arguments.",
     "UseEqualsToCompareStrings": "Use equals(). With ==, two equal texts can count as different.",
 }
 _GENERAL = "Read the linked rule, then change the code or mark the line with a NOPMD comment if it is intended."
@@ -66,10 +68,10 @@ class PmdCheck:
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return base.failed("invalid_output", "PMD returned a report that could not be read.", eligible=total, exit_code=done.exit_code)
         problem = ("tool_warning", "PMD could not use one of its rules.") if broken else None
-        findings = [_finding(path, row) for path, row in rows if row["rule"] != "CyclomaticComplexity"]
+        findings = [_finding(path, row) for path, row in rows if row["rule"] != "CyclomaticComplexity" and not rules.left_out(f"pmd:{row['rule']}", path)]
         result = base.conclude(
             ctx.eligible, len(read), findings, problem=problem, exit_code=done.exit_code, suppressed=suppressed,
-            notes=["Rules: likely bugs and unused code. Style is not checked. The code is not built, so a mistake "
+            notes=["Rules: likely bugs, unused code and security mistakes. Style is not checked. The code is not built, so a mistake "
                    "that depends on another library can be missed."],
         )
         result.facts["complicated"] = [(path, row["beginline"]) for path, row in rows if row["rule"] == "CyclomaticComplexity"]

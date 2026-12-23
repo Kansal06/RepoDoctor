@@ -200,9 +200,9 @@ If a threat is found, there is no score. The report starts with the threat inste
 
 | Check | What is read | Rules | Not covered |
 | --- | --- | --- | --- |
-| Python code (Ruff) | `.py` and `.pyi` files | Syntax errors, likely bugs and unused code: E9, F and B without B008, in `tools/ruff.toml` | Style, Jupyter notebooks |
-| JavaScript code (ESLint) | `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts` and `.cts` files | ESLint's recommended rules without `no-undef`, and unused variables, in `tools/eslint/eslint.config.mjs` | Type errors, code inside `.vue`, `.svelte` or `.html` files |
-| Java code (PMD, optional) | `.java` files | Likely bugs and unused code, in `tools/pmd.xml`. The code is not built. | Style, mistakes that depend on another library, Kotlin |
+| Python code (Ruff) | `.py` and `.pyi` files | Syntax errors, likely bugs, unused code and security mistakes: E9, F, B without B008, and a part of S, in `tools/ruff.toml` | Style, Jupyter notebooks |
+| JavaScript code (ESLint) | `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts` and `.cts` files | ESLint's recommended rules without `no-undef`, unused variables, and security mistakes, in `tools/eslint/eslint.config.mjs` and `security.mjs` | Type errors, code inside `.vue`, `.svelte` or `.html` files |
+| Java code (PMD, optional) | `.java` files | Likely bugs, unused code and security mistakes, in `tools/pmd.xml`. The code is not built. | Style, mistakes that depend on another library, Kotlin |
 | Passwords and keys (Gitleaks) | Text files in the scanned commit | The rules of Gitleaks 8.30.1, in `tools/gitleaks.toml` | Archives, most lockfiles, some vendored files, secret formats that Gitleaks does not know |
 | Old passwords (Gitleaks) | All versions that led to the scanned commit | The same rules. A secret that the current files still have is only in the check above. | Other branches, versions beyond the newest 5,000, a history that does not fit into the download limit. The last two are shown as a gap. |
 | Packages (OSV-Scanner) | npm, Python and Java lockfiles, requirements files, `pom.xml` and manifests | Published advisories from osv.dev | Other ecosystems, dependencies without an exact version, whether your code reaches the flaw |
@@ -210,6 +210,8 @@ If a threat is found, there is no score. The report starts with the threat inste
 | Links (built in) | Markdown files | Relative links and heading anchors match the files in the commit, including letter case | External links, which are counted but not opened, line anchors, links into submodules or outside the repository |
 
 The supported lockfiles are `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `poetry.lock`, `uv.lock`, `pdm.lock`, `Pipfile.lock`, `pylock.toml` and `gradle.lockfile`. Python requirements files, `requirements*.txt` and `requirements/*.txt`, are read too. A `pom.xml` names only the packages that a project asks for itself, so a Maven project is always shown as partly checked.
+
+**Security mistakes** are, for example, SQL or a command that is put together from text (Python, JavaScript and Java), `eval` (Python and JavaScript), and unsafe loading of data or a switched-off certificate check (Python). They count for Code quality. RepoDoctor sees where such text is built, but not whether a stranger can change it, so read the code first. A value that goes through several functions can be missed. Security mistakes in tests, examples and documentation are left out.
 
 RepoDoctor uses its own rules, not the settings files of the scanned repository. Comments in the code that turn off a Ruff, ESLint or PMD rule still work. Comments that hide a secret from Gitleaks do not.
 
@@ -257,7 +259,7 @@ A **gap** is something that should have been checked but was not. Partly checked
 | Critical | A confirmed threat, a possible secret of a known kind, or a vulnerability with a score of 9.0 or more |
 | High | A secret of a known kind in an old version, a vulnerability with a score from 7.0 to 8.9, or a suspicious file that is hard to explain |
 | Unrated | A vulnerability without a published score |
-| Medium | Any other suspicious file, a generic secret pattern, any possible secret in a test, example or documentation path, a likely bug, a syntax error, a missing README, or a vulnerability with a score from 4.0 to 6.9 |
+| Medium | Any other suspicious file, a generic secret pattern, any possible secret in a test, example or documentation path, a likely bug, most security mistakes in the code, a syntax error, a missing README, or a vulnerability with a score from 4.0 to 6.9 |
 | Low | A possible secret of an unknown kind in an old version, unused or redundant code, a missing README section, a broken link, or a vulnerability with a score below 4.0 |
 | Info | A limit that was reached |
 

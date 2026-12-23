@@ -1,5 +1,6 @@
 import js from "@eslint/js";
 import ts from "typescript-eslint";
+import security from "./security.mjs";
 
 export const configuredFiles = new Set();
 
@@ -35,6 +36,7 @@ rules["@typescript-eslint/no-unused-vars"] = [
   "error",
   { ignoreRestSiblings: true, args: "none", caughtErrors: "none", vars: "local" },
 ];
+for (const rule of ["no-eval", "no-implied-eval", "no-new-func", "repodoctor/sql-injection", "repodoctor/command-injection"]) rules[rule] = "error";
 rules.complexity = ["error", 15]; // Not a problem in the report: it only counts for the score. The same number as in ruff.toml.
 
 // Overloads and merged declarations are normal TypeScript.
@@ -55,6 +57,6 @@ export default {
     },
   },
   linterOptions: { reportUnusedDisableDirectives: "off" },
-  plugins: { "@typescript-eslint": ts.plugin },
+  plugins: { "@typescript-eslint": ts.plugin, repodoctor: security },
   rules,
 };
