@@ -210,7 +210,7 @@ def create_app(db: Database, worker: Worker, frontend: Path | None) -> FastAPI:
             {"id": r["id"], "owner": r["owner"], "name": r["name"], "scan": {
                 "id": r["scan_id"], "state": r["state"], "branch": r["branch"], "created_at": r["created_at"],
                 "finished_at": r["finished_at"], "severities": json.loads(r["severities"] or "null"), "gaps": r["gaps"],
-                "checked": bool(r["checked"]),
+                "checked": bool(r["checked"]), "score": r["score"],
             }} for r in db.repositories()
         ]}
 
@@ -291,7 +291,7 @@ def describe(db: Database, scan: int) -> dict | None:
         "comparable": None if row["comparable"] is None else bool(row["comparable"]),
         "source_deleted": bool(row["source_deleted"]),
         "metadata": json.loads(row["metadata"] or "null"), "inventory": json.loads(row["inventory"] or "null"),
-        "checks": checks, "severities": severities, "safety": safety,
+        "checks": checks, "severities": severities, "safety": safety, "score": json.loads(row["score"] or "null"),
         "verdict": verdict, "fixable": row["state"] == "completed" and db.fixable(scan),
         "app_version": row["app_version"], "ruleset_version": row["ruleset_version"],
     }

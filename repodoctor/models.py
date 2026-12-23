@@ -84,6 +84,7 @@ class Eligible:
 class Inventory:
     entries: list[FileEntry]
     languages: dict[str, int] = field(default_factory=dict)  # language -> lines
+    lines: dict[str, int] = field(default_factory=dict)  # path of a file in one of these languages -> lines
 
     def __post_init__(self) -> None:
         self.by_path = {e.path: e for e in self.entries}
@@ -138,6 +139,8 @@ class CheckResult:
     notes: list[str] = field(default_factory=list)  # limits of the check, shown in its detail row
     # Secret check only: every line holding a detected secret is known, so excerpts may be stored.
     lines_trusted: bool = False
+    # For the score only, and never stored: "complicated" functions as (path, line), README "sections" that are there.
+    facts: dict[str, object] = field(default_factory=dict)
     # Package check only: the lockfiles that were read completely.
     read: frozenset[str] = frozenset()
 

@@ -67,7 +67,8 @@ def test_conditional_sections_and_synonyms(tmp_path):
     doc.write_text("# Introduction\n## Environment variables\n## Usage\n## Licensing")
     assert analyse(tmp_path, job)["findings"] == ["setup"]
     doc.write_text("# Overview\n## Getting started\n## Configuration\n## Examples\n## License")
-    assert analyse(tmp_path, job) == {"analysed": [doc.name], "findings": [], "reason_code": None}
+    assert analyse(tmp_path, job) == {"analysed": [doc.name], "findings": [], "reason_code": None,
+                                      "there": ["purpose", "setup", "usage", "license"]}
 
 
 @pytest.mark.parametrize(("path", "content", "reason"), [

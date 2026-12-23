@@ -71,7 +71,7 @@ async function run() {
         endLine: m.endLine ?? m.line, message: m.message, fatal,
       });
     }
-    report.files.push({ path: name, messages, suppressed: suppressed.length });
+    report.files.push({ path: name, messages, suppressed: suppressed.filter(m => m.ruleId !== "complexity").length });
   }
   process.stdout.write(JSON.stringify(report).replace(/[^\x20-\x7e]/g,
     c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")));

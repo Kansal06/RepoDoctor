@@ -5,9 +5,10 @@ import { date, go, list, number, plural, withQuery } from "./lib";
 import { Panel } from "./Panel";
 import { Problems } from "./Problems";
 import { Safety } from "./Safety";
+import { advice, band, hasTotal, Legend, Points, Ring } from "./Score";
 import { Steps } from "./Steps";
 import { Trend } from "./Trend";
-import { AREAS, checkName, GAPS, Icon, inText, Link, nothingChecked, RemoveDialog, safetyGap, serious, SEVERITIES, SEVERITY, show, Tile, total } from "./ui";
+import { AREAS, checkName, GAPS, Icon, inText, Link, nothingChecked, Pill, RemoveDialog, safetyGap, serious, SEVERITIES, SEVERITY, show, Tile, total } from "./ui";
 
 type Props = { scan: Scan; problem: string | null; sending: boolean; onScan: () => void };
 
@@ -19,6 +20,9 @@ export function Report({ scan, problem, sending, onScan }: Props) {
   const done = scan.state === "completed";
   const nothing = done && !!nothingChecked(scan);
   const { title, text, bad, gaps } = summary(scan);
+  const score = done && !bad && !nothing ? scan.score : null;
+  const scored = hasTotal(score) ? score : null;
+  const first = scored && advice(scored);
 
   async function remove() {
     try {
@@ -56,12 +60,15 @@ export function Report({ scan, problem, sending, onScan }: Props) {
               </p>
             </div>
           </div>
-          <h1 id="title" tabIndex={-1}>{title}</h1>
-          {scan.state === "failed" ? <p role="alert" className="say">{text}</p> : <p className="say">{text}</p>}
+          {scored && <p className="mark"><Pill tone={band(scored.total).tone} icon={band(scored.total).icon}>{band(scored.total).word}</Pill></p>}
+          <h1 id="title" tabIndex={-1}>{first?.title ?? title}</h1>
+          <p role={scan.state === "failed" ? "alert" : undefined} className="say">{first?.text ?? text}</p>
+          {score && !scored && <p className="soft">{score.reason}</p>}
+          {done && !bad && !nothing && !scan.score && <p className="soft">Scan again to get a score out of 100.</p>}
           {!done && <p className="soft">No results were saved.</p>}
           {buttons}
         </div>
-        {done && !nothing && <Donut scan={scan} />}
+        {scored ? <Ring scan={scan} score={scored} /> : done && !nothing && <Donut scan={scan} />}
       </section>
 
       {done && !bad && gaps.length > 0 && (
@@ -74,7 +81,8 @@ export function Report({ scan, problem, sending, onScan }: Props) {
         </div>
       )}
 
-      {done && !bad && (
+      {score && <Points scan={scan} score={score} />}
+      {done && !bad && !score && (
         <div className="cols even">
           <Trend scan={scan} />
           <Where scan={scan} />
@@ -86,6 +94,7 @@ export function Report({ scan, problem, sending, onScan }: Props) {
             {!nothing && <Steps scan={scan} steps={steps} count={count} covered={covered} error={stepsError} />}
             <Safety scan={scan} />
           </div>
+          {score && <Trend scan={scan} />}
           <Checks scan={scan} steps={steps} />
           <Problems scan={scan} />
           <Panel scan={scan} />
@@ -168,16 +177,7 @@ function Donut({ scan }: { scan: Scan }) {
         </svg>
         <p><b>{number(sum)}</b>{sum === 1 ? "problem" : "problems"}</p>
       </div>
-      <ul className="legend" aria-label="Problems by how serious they are">
-        {SEVERITIES.filter((s) => s !== "info" && (s !== "unrated" || counts.unrated)).map((s) => {
-          const row = <><i style={{ background: `var(--${SEVERITY[s].tone})` }} />{SEVERITY[s].label}<b>{number(counts[s] ?? 0)}</b></>;
-          return (
-            <li key={s}>
-              {counts[s] ? <Link to={{ scan: scan.id, severity: s }} onGo={() => show("problems")}>{row}</Link> : <div className="soft">{row}</div>}
-            </li>
-          );
-        })}
-      </ul>
+      <Legend scan={scan} counts={counts} />
     </div>
   );
 }

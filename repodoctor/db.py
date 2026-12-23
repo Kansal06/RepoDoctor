@@ -61,6 +61,7 @@ MIGRATIONS = [
     CREATE INDEX finding_fingerprint ON finding(fingerprint);
     """,
     "ALTER TABLE scan ADD COLUMN safety TEXT;",
+    "ALTER TABLE scan ADD COLUMN score TEXT;",
 ]
 ACTIVE = "('queued','running')"
 GAPS = (
@@ -197,9 +198,9 @@ class Database:
             with self.write(tick) as db:
                 done = db.execute(
                     "UPDATE scan SET state='completed', stage=NULL, finished_at=?, comparable=?, metadata=?,"
-                    " inventory=?, severities=?, safety=?, branch=? WHERE id=? AND state='running' AND cancel_requested=0",
+                    " inventory=?, severities=?, safety=?, score=?, branch=? WHERE id=? AND state='running' AND cancel_requested=0",
                     (now(), report.comparable, json.dumps(report.metadata), json.dumps(report.inventory),
-                     json.dumps(report.severities), json.dumps(report.safety), report.branch, scan),
+                     json.dumps(report.severities), json.dumps(report.safety), json.dumps(report.score), report.branch, scan),
                 ).rowcount
                 if not done:
                     raise _Cancelled
@@ -340,7 +341,7 @@ class Database:
     def repositories(self) -> list[sqlite3.Row]:
         return self.connection.execute(
             "SELECT r.id, r.owner, r.name, s.id AS scan_id, s.state, s.branch, s.created_at, s.finished_at,"
-            f" s.severities, {GAPS} AS gaps, {CHECKED} AS checked FROM repository r"
+            f" s.severities, json_extract(s.score, '$.total') AS score, {GAPS} AS gaps, {CHECKED} AS checked FROM repository r"
             " JOIN scan s ON s.id=(SELECT max(id) FROM scan WHERE repository_id=r.id) ORDER BY s.id DESC"
         ).fetchall()
 

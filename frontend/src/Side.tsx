@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Repository } from "./api";
 import type { IconName } from "./icons";
 import { isActive, number, plural, setTheme, useTheme } from "./lib";
+import { Badge, band } from "./Score";
 import { Icon, Link, listGap, listNothing, serious, SEVERITY, Tile, total, worst, type Tone } from "./ui";
 
 /** Icon, colour and words for the latest scan. A gap never gets the green tick. */
@@ -12,6 +13,7 @@ function look(scan: Repository["scan"]): [IconName, Tone, string] {
   if (state === "cancelled") return ["minus", "none", "Scan cancelled"];
   if (listNothing(scan)) return ["help", "medium", "Could not be checked"];
   const gap = listGap(scan);
+  if (typeof scan.score === "number") return ["check", "", band(scan.score).word + (gap ? ", not fully checked" : "")];
   const top = worst(severities), sum = total(severities), bad = serious(severities);
   if (!top) return gap ? ["help", "none", "Not fully checked"] : ["check", "good", "No problems found"];
   const text = bad ? `${number(bad)} serious of ${number(sum)}` : plural(sum, "problem");
@@ -69,6 +71,7 @@ export function Side({ repositories, current }: { repositories: Repository[] | n
                     >
                       {icon === "loader"
                         ? <span className="tile mini"><Icon name="loader" className="spin" /></span>
+                        : r.scan.state === "completed" && typeof r.scan.score === "number" ? <Badge points={r.scan.score} />
                         : <Tile icon={icon} tone={tone} size="mini" />}
                       <span className="grow"><b className="clip">{r.name}</b><small>{text}</small></span>
                     </Link>

@@ -34,7 +34,7 @@ _README = re.compile(
     r"readme(?:\..+)?\.(?:md|markdown|mdown|mkdn?|mdx|rst|txt|adoc|asciidoc|asc|org|textile|rdoc|pod|creole"
     r"|mediawiki|wiki)|readme"
 )
-_LICENSE = re.compile(
+LICENSE = re.compile(
     r"(?:un)?licen[cs]e(?:[-_.][^/]*)?|copying(?:\.[^/]*)?|[^/]+[-_]licen[cs]e(?:\.[^/]*)?|licenses/.+", re.I
 )
 _ENGLISH = {"the", "and", "for", "with", "this", "you", "from", "your", "that"}
@@ -112,7 +112,7 @@ def analyse(root: Path, job: dict) -> dict:
     required = {"purpose", "usage", "license"}
     if names & _MANIFESTS or any(n.endswith((".csproj", ".fsproj")) for n in names):
         required.add("setup")
-    if any(_LICENSE.fullmatch(p) and language(p) in (None, "HTML") for p in job["tree"]):
+    if any(LICENSE.fullmatch(p) and language(p) in (None, "HTML") for p in job["tree"]):
         found.add("license")
     # A sentence or a code block about the settings is enough. It does not need its own heading.
     if re.search(rb"(?i)\.env\b|environment variable", (root / path).read_bytes()):
@@ -135,6 +135,7 @@ def analyse(root: Path, job: dict) -> dict:
     if result["reason_code"] is None:
         result["analysed"] = paths
     result["findings"] = [s for s in _HEADINGS if s in required and s not in found]
+    result["there"] = [s for s in _HEADINGS if s in required and s in found]
     return result
 
 
@@ -166,9 +167,9 @@ class ReadmeCheck(child.Builtin):
 
     def conclude(self, eligible: Eligible, data: dict) -> CheckResult:
         code = data["reason_code"]
-        sections = data["findings"]
+        sections, there = data["findings"], data.get("there", [])
         if (code is not None and (code not in _REASONS or data["analysed"])
-                or len(sections) != len(set(sections))):
+                or len(sections) != len(set(sections)) or not set(there) <= _FIXES.keys() - set(sections)):
             raise ValueError
         findings = []
         if eligible.paths == [""]:
@@ -189,4 +190,6 @@ class ReadmeCheck(child.Builtin):
                     path=eligible.paths[0], context=section, group=(section,),
                 ))
         problem = (code, _REASONS[code]) if code else None
-        return base.conclude(eligible, len(data["analysed"]), findings, problem=problem, exit_code=0)
+        result = base.conclude(eligible, len(data["analysed"]), findings, problem=problem, exit_code=0)
+        result.facts["sections"] = {s: s in there for s in (*there, *sections)}
+        return result

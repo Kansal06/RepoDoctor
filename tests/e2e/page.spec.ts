@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '../../frontend/node_modules/@playwright/test'
 import { AxeBuilder } from '../../frontend/node_modules/@axe-core/playwright'
 import type { Repair, RepairResult } from '../../frontend/src/api'
-import { finding, group, install, osv, safety, scan, type State } from './api'
+import { finding, group, install, osv, safety, scan, score, type State } from './api'
 
 const url = 'https://github.com/owner/name'
 const reportURL = '/?scan=42'
@@ -338,6 +338,24 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await inspect(page, 'gaps')
       })
 
+      test('score with every kind of area', async ({ page }) => {
+        const points = { packages: 13, upkeep: 72, docs: 85, code: 97, setup: null }
+        const full = score(61, points, { limited: true })
+        full.areas.find(a => a.key === 'tests')!.partial = true
+        Object.assign(full.areas.find(a => a.key === 'setup')!, { needed: false, reason: 'There is no program code.' })
+        const findings = [finding(), osv(20, 'tinypool', '1.0', '1.2', 'critical')]
+        const long = scan({ safety: safety(), gaps: true, findings, score: full, ...repoNames })
+        await install(page, { scan: long, findings, repositories: [long, scan({ id: 41, name: 'good', score: score(95) }), scan({ id: 40, name: 'poor', score: score(9) }), scan({ id: 39, name: 'old' })] })
+        await page.goto(reportURL)
+        await expect(headline(page)).toHaveText('Packages is the weakest area')
+        for (const area of await page.locator('.points summary').all()) if (!await area.evaluate(el => (el.parentElement as HTMLDetailsElement).open)) await area.click()
+        await page.getByText('How the score works').click()
+        await inspect(page, 'score')
+        await page.goto('/')
+        await expect(section(page, 'Recent scans').getByRole('link')).toHaveCount(4)
+        await inspect(page, 'start-scores')
+      })
+
       for (const [name, [state, overall, ...facts]] of Object.entries(safetyStates)) {
         test('repository safety ' + name, async ({ page }) => {
           await install(page, state)
@@ -542,6 +560,59 @@ test('an expired key asks for a new one', async ({ page }) => {
   await button(page, 'Remove the key').click()
   await expect(page.getByRole('link', { name: 'Delete it on GitHub too' })).toBeVisible()
   await expect(button(page, 'Remove the key')).toHaveCount(0)
+})
+
+test('the score shows the weakest area first and explains every lost point', async ({ page }) => {
+  await page.clock.setFixedTime(clockTime)
+  const findings = [finding(), osv(20, 'tinypool', '1.0', '1.2', 'critical')]
+  const scored = scan({ safety: safety(), findings, score: score(61, { packages: 13, tests: 0, setup: null }, { focus: 'packages' }) })
+  await install(page, { scan: scored, findings, repositories: [scored] })
+  await page.goto(reportURL)
+  // Testing has fewer points, but a serious problem comes first.
+  await expect(headline(page)).toHaveText('Start with packages')
+  await expect(main(page)).toContainText('the score goes from 61 to 96.')
+  await expect(main(page)).toContainText('61out of 100')
+  await expect(page.getByRole('complementary').getByRole('link', { name: /61 of 100 points.*Needs work/ })).toHaveCount(1)
+  const areas = section(page, 'Points for each area')
+  await expect(areas.locator('.points > li')).toHaveText([/^Testing.*0\/100/, /^Packages.*13\/100/, /^Security/, /^Code quality/, /^Documentation/, /^Maintainability/, /^Project setup.*Not checked/])
+  await expect(areas.locator('.points details[open]')).toHaveCount(1)
+  await expect(areas).toContainText('6 of 7 areas count for this project.')
+  await expect(areas.getByRole('listitem').filter({ hasText: 'Something is missing' }).first()).toContainText('−100 points')
+  await expect(section(page, 'Where the problems are')).toHaveCount(0)
+  await areas.locator('summary', { hasText: 'Packages' }).focus()
+  await page.keyboard.press('Enter')
+  await areas.getByRole('link', { name: 'See these problems' }).click()
+  await expect(results(page)).toHaveCount(1)
+  expect(query(page)).toMatchObject({ category: 'Dependencies' })
+})
+
+test('no score for a threat, without the secret check, and for an old scan', async ({ page }) => {
+  const area = section(page, 'Points for each area')
+  await install(page, completed([bomb], safety({ decompression: ['threat', 1] }, true)))
+  await page.goto(reportURL)
+  await expect(headline(page)).toHaveText('1 dangerous file found')
+  await expect(area).toHaveCount(0)
+  await expect(main(page)).not.toContainText(/out of 100/)
+
+  await install(page, { scan: scan({ safety: safety(), gaps: true, findings: [finding()], score: score(null, { security: null }) }), findings: [finding()] })
+  await page.goto(reportURL)
+  await expect(main(page)).toContainText('There is no score, because the check for passwords and keys gave no result.')
+  await expect(main(page)).not.toContainText('out of 100')
+  await expect(area).toContainText('Not checked')
+
+  await install(page, { scan: scan({ safety: safety(), findings: [finding()] }), findings: [finding()] })
+  await page.goto(reportURL)
+  await expect(main(page)).toContainText('Scan again to get a score out of 100.')
+  await expect(area).toHaveCount(0)
+})
+
+test('full points still say what a scan cannot prove', async ({ page }) => {
+  const perfect = scan({ safety: safety(), score: score(100) })
+  await install(page, { scan: perfect, repositories: [perfect] })
+  await page.goto(reportURL)
+  await expect(headline(page)).toHaveText('No problems found')
+  await expect(main(page)).toContainText('This does not prove that the code has no mistakes.')
+  await expect(section(page, 'Points for each area').locator('details[open]')).toHaveCount(0)
 })
 
 test('two submits while waiting start one scan', async ({ page }) => {

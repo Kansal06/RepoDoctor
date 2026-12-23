@@ -2,8 +2,11 @@
 target-version = "py314" # newest syntax, so new code is not reported as a syntax error
 
 [lint]
-select = ["E9", "F", "B"]
+select = ["E9", "F", "B", "C901"] # C901 only counts for the score
 ignore = ["B008"] # wrong for FastAPI
+
+[lint.mccabe]
+max-complexity = 15 # the same number as in eslint/eslint.config.mjs
 
 [lint.per-file-ignores]
 "__init__.py" = ["F401"] # re-exports

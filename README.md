@@ -183,7 +183,7 @@ These are the results. They are never mixed:
 | Nothing found | It was examined, and nothing was found. |
 | Not needed here | The repository has nothing for this control to examine. |
 
-RepoDoctor has no health score, so no score can hide a threat. The report starts with the threat instead.
+If a threat is found, there is no score. The report starts with the threat instead.
 
 ## The six checks
 
@@ -199,6 +199,28 @@ RepoDoctor has no health score, so no score can hide a threat. The report starts
 The supported lockfiles are `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `poetry.lock`, `uv.lock`, `pdm.lock`, `Pipfile.lock` and `pylock.toml`. Python requirements files, `requirements*.txt` and `requirements/*.txt`, are read too.
 
 RepoDoctor uses its own rules, not the settings files of the scanned repository. Comments in the code that turn off a Ruff or ESLint rule still work. Comments that hide a secret from Gitleaks do not.
+
+## The score
+
+A report has a score out of 100, and points for seven areas. The weakest area is at the top. Select an area to see why it lost points.
+
+| Area | Weight | How the points are counted |
+| --- | --- | --- |
+| Security | 25% | The worst problem decides the range: critical 0 to 39, high or unrated 40 to 59, medium 60 to 84, low 85 to 97. More problems lower it further. |
+| Code quality | 20% | The share of Python and JavaScript files without a problem. A small problem counts one third. |
+| Testing | 15% | There are tests, there are enough test files for the code (one for three code files), and a service such as GitHub Actions runs them. RepoDoctor only looks for the tests. It does not run them. |
+| Documentation | 15% | A README, the sections it needs, and links that work |
+| Packages | 15% | Like Security, for known security holes in packages |
+| Maintainability | 5% | Lines after the first 500 of a file, and functions with a complexity of more than 15 (only Python and JavaScript) |
+| Project setup | 5% | A license file, automatic checks, a `.gitignore`, and no files such as `node_modules` or `.env` |
+
+- **The total** is 70% the average of the areas, with these weights, and 30% the weaker one of Security and Packages. So a good README cannot hide a serious problem. With a critical, high or unrated problem in one of the two, the score is never more than 79.
+- **An area that the project does not need** is left out, for example Testing for a project without code.
+- **If something could not be checked,** the score is never more than 89. This includes code and packages of other languages than Python and JavaScript. Without a result for passwords and keys, there is no score.
+- **A scan from before the score existed** has none. Scan the repository again.
+- **Architecture and performance** have no points, because nobody can measure them only by reading the files.
+
+The score is a guide. Even 100 does not prove that a project has no problems. The rules are in `repodoctor/score.py`.
 
 ## How to read the results
 

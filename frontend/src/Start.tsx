@@ -3,6 +3,7 @@ import { api, type Repository, type Tool } from "./api";
 import type { IconName } from "./icons";
 import { Key } from "./Key";
 import { number, plural } from "./lib";
+import { Badge } from "./Score";
 import { checkName, Icon, Link, listGap, listNothing, serious, SEVERITIES, SEVERITY, Tile, total, type Tone } from "./ui";
 
 // Only catches what is clearly something else. The server decides the rest.
@@ -118,7 +119,7 @@ function Recent({ repository: { owner, name, scan } }: { repository: Repository 
   const gap = listGap(scan);
   return (
     <Link to={{ scan: scan.id }} className="card" title={`${owner}/${name}`}>
-      <Tile icon="folder" />
+      {typeof scan.score === "number" ? <Badge points={scan.score} /> : <Tile icon="folder" />}
       <div className="grow">
         <h3 className="clip">{name}</h3>
         <p className="soft small">

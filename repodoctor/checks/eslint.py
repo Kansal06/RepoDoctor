@@ -39,7 +39,7 @@ def _parse(data: dict, version: str, eligible: Eligible) -> CheckResult:
                 _require(docs["url"] == f"https://eslint.org/docs/latest/rules/{rule}")
 
     remaining = set(eligible.paths)
-    findings = []
+    findings, complicated = [], []
     analysed = suppressed = 0
     for file in data["files"]:
         _require(isinstance(file, dict) and file.keys() == {"path", "messages", "suppressed"})
@@ -62,6 +62,9 @@ def _parse(data: dict, version: str, eligible: Eligible) -> CheckResult:
             _require(msg["endLine"] >= msg["line"])
             if msg["fatal"]:
                 complete = False
+            if rule == "complexity":  # not a problem, but the score counts it
+                complicated.append((path, msg["line"]))
+                continue
             rule_id = f"eslint:{rule}"
             findings.append(RawFinding(
                 rule_id=rule_id, title=metadata[rule]["title"], severity=rules.severity(rule_id),
@@ -70,7 +73,9 @@ def _parse(data: dict, version: str, eligible: Eligible) -> CheckResult:
                 path=path, start_line=msg["line"], end_line=msg["endLine"], help_url=metadata[rule]["url"],
             ))
         analysed += complete
-    return base.conclude(eligible, analysed, findings, exit_code=0, suppressed=suppressed)
+    result = base.conclude(eligible, analysed, findings, exit_code=0, suppressed=suppressed)
+    result.facts["complicated"] = complicated
+    return result
 
 
 class EslintCheck:

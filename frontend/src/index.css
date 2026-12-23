@@ -261,3 +261,21 @@ ol.fix { list-style: none; padding: 0; } .fix .grow { min-width: 0; }
 .moved { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; } .moved b { flex: 1 1 160px; font-weight: 500; } .moved .to { background: var(--good-2); color: var(--good-t); border-radius: 7px; padding: 1px 8px; font-weight: 600; }
 .diff { display: flex; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); } .diff p + p { margin-top: 3px; } .diff p { border-radius: 7px; padding: 3px 8px; white-space: pre-wrap; }
 .diff del, .diff ins { text-decoration: none; border-radius: 4px; padding: 1px 2px; font-weight: 700; } .diff .del { background: var(--critical-2); } .diff .ins { background: var(--good-2); } .diff del { color: var(--critical-t); text-decoration: line-through; } .diff ins { color: var(--good-t); }
+
+/* The score */
+.badge { min-width: 38px; height: 28px; border-radius: 9px; display: grid; place-items: center; flex: none; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.donut.score b { font-size: 38px; line-height: 40px; } .mark { margin-top: 20px; } .hero .mark + h1 { margin-top: 10px; }
+.points { margin: 0 -10px 16px; } .points > li + li { border-top: 1px solid var(--line); }
+.points summary, .points .r { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto 20px; gap: 6px 14px; align-items: center; padding: 14px 10px; border-radius: 12px; list-style: none; }
+.points summary { cursor: pointer; } .points summary::-webkit-details-marker { display: none; } .points summary:hover { background: var(--sunk); }
+.points .tile { grid-row: span 2; } .points .name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-weight: 600; font-size: 16px; } .points small { font-weight: 400; font-size: 13px; color: var(--soft); } .points small.amber { color: var(--medium-t); font-weight: 600; }
+.points .n { font-variant-numeric: tabular-nums; font-size: 14px; color: var(--soft); white-space: nowrap; } .points .n b { font-size: 20px; font-weight: 600; color: var(--text); }
+.points .track { grid-column: 2 / 4; height: 12px; border-radius: 6px; } .points .track i { border-radius: 6px; }
+.points .chev { grid-area: 1 / 4 / span 2; color: var(--soft); transition: transform .15s; } .points details[open] .chev { transform: rotate(90deg); } .points .text { grid-column: 2 / 5; font-size: 14px; color: var(--soft); }
+.why { margin: 0 10px 14px 64px; padding: 6px 16px 12px; background: var(--sunk); border-radius: 12px; } .why > ul > li { display: flex; gap: 10px; padding: 7px 0; } .why > ul > li + li { border-top: 1px solid var(--line); }
+.why li svg { margin-top: 4px; } .why li b { font-variant-numeric: tabular-nums; white-space: nowrap; } .why .good svg { color: var(--good); } .why .lost svg { color: var(--critical); } .why p { margin-top: 8px; } .why .mono { color: var(--soft); }
+.how > ul:not(.scale) { display: grid; gap: 6px; padding: 0 0 4px 22px; list-style: disc; font-size: 14px; line-height: 21px; }
+.scale { display: flex; gap: 3px; margin: 4px 0 14px; font-size: 13px; line-height: 18px; } .scale i { display: block; height: 10px; border-radius: 3px; margin-bottom: 6px; }
+@media (max-width: 860px) { .why { margin-left: 10px; } .donut.score b { font-size: 32px; line-height: 34px; } }
+@media (max-width: 480px) { .points summary, .points .r { grid-template-columns: 32px minmax(0, 1fr) auto 16px; gap: 6px 10px; } .points .tile { width: 32px; height: 32px; } .points .tile svg { width: 17px; height: 17px; } .points .name { font-size: 15px; } .points .n span { display: none; } }
+@media (prefers-reduced-motion: reduce) { .points .chev { transition: none; } }

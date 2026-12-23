@@ -54,10 +54,13 @@ class RuffCheck:
             return base.failed("invalid_output", "Ruff's exit code and its report disagree.",
                                eligible=total, exit_code=done.exit_code)
 
-        findings, unread, broken = [], set(), set()
+        findings, complicated, unread, broken = [], [], set(), set()
         for r in report.results:
             if r.rule_id == "E902":  # could not be opened or decoded: a gap, not a defect
                 unread.add(r.path)
+                continue
+            if r.rule_id == "C901":  # not a problem, but the score counts it
+                complicated.append((r.path, r.start_line))
                 continue
             if r.rule_id == "invalid-syntax":
                 broken.add(r.path)
@@ -81,10 +84,12 @@ class RuffCheck:
         notes = ["Rules: likely bugs and unused code (E9, F and B). Style is not checked."]
         if any(p.lower().endswith(".ipynb") for p in ctx.inventory.by_path):
             notes.append("Jupyter notebooks are not covered.")
-        return base.conclude(
+        result = base.conclude(
             ctx.eligible, len(requested & opened) - len(unread | broken), findings,
             problem=problem, exit_code=done.exit_code, notes=notes,
         )
+        result.facts["complicated"] = complicated
+        return result
 
 
 def _same(path: str) -> str:

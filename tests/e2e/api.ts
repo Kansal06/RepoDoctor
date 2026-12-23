@@ -1,5 +1,5 @@
 import type { Page, Request } from '../../frontend/node_modules/@playwright/test'
-import type { Details, Past, Repair, Severity, Step } from '../../frontend/src/api'
+import type { Details, Past, Repair, Score, Severity, Step } from '../../frontend/src/api'
 
 const version = '0.1.0'
 const commit = 'a1b2c3d4'.repeat(5)
@@ -110,7 +110,23 @@ function steps(rows: Finding[]): Step[] {
     b.counts[b.severity]! - a.counts[a.severity]! || b.count - a.count || a.key.localeCompare(b.key))
 }
 
+/** Seven areas, all with 100 points apart from the ones given. Null: not checked. */
+export function score(total: number | null, points: Record<string, number | null> = {}, changes: Partial<Score> = {}): Score {
+  const areas = ([['security', 25, 'Security'], ['code', 20, 'Code quality'], ['tests', 15, null], ['docs', 15, 'Documentation'],
+    ['packages', 15, 'Dependencies'], ['upkeep', 5, null], ['setup', 5, null]] as const).map(([key, weight, category]) => {
+    const n = points[key] === undefined ? 100 : points[key]
+    return { key, weight, category, points: n, needed: true, partial: false, reason: n === null ? 'OSV-Scanner is not installed on this computer.' : null,
+      items: n === null ? [] : n === 100 ? [{ text: 'Nothing is missing', ok: true, lost: 0, paths: [] }]
+        : [{ text: 'Something is missing', ok: false, lost: 100 - n, paths: key === 'upkeep' ? ['src/' + 'long-name-'.repeat(12) + '.py (1200 lines)'] : [] },
+           { text: 'One more thing is there', ok: true, lost: 0, paths: [] }] }
+  })
+  const lowest = areas.filter(a => a.points !== null).sort((a, b) => a.points! - b.points!)[0]!
+  return { total, reason: total === null ? 'There is no score, because the check for passwords and keys gave no result.' : null,
+    limited: false, areas, focus: lowest.key, after: 96, ...changes }
+}
+
 type Options = {
+  score?: Score | null
   id?: number
   owner?: string
   name?: string
@@ -128,7 +144,7 @@ type Options = {
 export function scan({
   id = 42, owner = 'owner', name = 'name', requested_ref = null, state = 'completed',
   stage = 'checking', gaps = false, findings = [], omitted = 0, description = 'A small example project.',
-  safety = null, fixable = false,
+  safety = null, fixable = false, score = null,
 }: Options = {}) {
   const done = state === 'completed'
   const queued = state === 'queued'
@@ -154,7 +170,7 @@ export function scan({
     created_at, started_at: queued ? null : created_at, finished_at: active ? null : '2026-12-22T08:35:48.000+00:00',
     error: state === 'failed' ? { code: 'interrupted',
       message: 'RepoDoctor was closed while this scan was running. Scan the repository again.' } : null,
-    comparable: done ? true : null, source_deleted: !active,
+    comparable: done ? true : null, source_deleted: !active, score,
     metadata: done ? { description, visibility: 'public', license: 'MIT', archived: false } : null,
     inventory: done ? {
       files: 412, languages: [['Python', 710], ['TypeScript', 240], ['Markdown', 50]],
@@ -255,7 +271,7 @@ export async function install(page: Page, state: State = {}) {
         const { state, branch, created_at, finished_at, severities } = s
         const gaps = gapCount(s)
         return { id, owner, name, scan: { id: s.id, state, branch, created_at, finished_at, gaps,
-          checked: s.checks.some(c => ['passed', 'findings', 'partial'].includes(c.status)),
+          checked: s.checks.some(c => ['passed', 'findings', 'partial'].includes(c.status)), score: s.score?.total ?? null,
           severities: state === 'completed' ? severities : null } }
       })
       return send({ items })

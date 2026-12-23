@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from . import intake, limits, process, redact
+from . import intake, limits, process, redact, score
 from .checks.base import Check, Context
 from .models import (
     POLICY_SKIPS,
@@ -50,6 +50,7 @@ class Report:
     findings: list[redact.SafeFinding]
     severities: dict[str, int]  # every detected finding, including those cut by the storage limit
     comparable: bool
+    score: dict
 
 
 def run_scan(
@@ -112,11 +113,13 @@ def _run(target, folder, tools, remote, checks, cancel, listener) -> Report:
     results = {gate.KEY: safety.result, **{k: r for k, (r, _, _) in done.items()}}
     safe = redact.finalize(results, about, root, inventory, cancel.check)
     severities = Counter(f.severity for r in results.values() for f in r.findings)
+    rows = [_check_row(c.key, *done[c.key], safe.clean) for c in checks]
+    about_safety = safety.as_json()
     return Report(
         branch=safe.clean.text(commit.branch), sha=commit.sha, metadata=safe.clean.data(metadata),
-        inventory=None if safety.blocked else _summary(inventory, safe.clean), safety=safety.as_json(),
-        checks=[_check_row(c.key, *done[c.key], safe.clean) for c in checks],
-        findings=safe.findings, severities=dict(severities), comparable=safe.comparable,
+        inventory=None if safety.blocked else _summary(inventory, safe.clean), safety=about_safety,
+        checks=rows, findings=safe.findings, severities=dict(severities), comparable=safe.comparable,
+        score=score.calculate(results, {r["key"]: r["reason"] for r in rows}, about_safety, root, inventory, safe.clean),
     )
 
 

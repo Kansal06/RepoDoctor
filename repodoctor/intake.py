@@ -329,7 +329,7 @@ def write_workspace(git: Git, sha: str, root: Path, cancel: process.Cancel) -> I
         if reason is None:
             todo.append((path, oid, size))
 
-    written, languages, safe_folders = 0, {}, set()
+    written, languages, lines, safe_folders = 0, {}, {}, set()
     with git.stream("cat-file", "--batch", cancel=cancel) as s:
         for path, oid, size in todo:
             s.send(oid.encode() + b"\n")
@@ -364,9 +364,10 @@ def write_workspace(git: Git, sha: str, root: Path, cancel: process.Cancel) -> I
             generated = inventory.is_generated(path, head)
             entries[path] = FileEntry(path, size, True, "generated" if generated else None)
             if not generated and (lang := inventory.language(path)):
-                languages[lang] = languages.get(lang, 0) + inventory.count_lines(data)
+                lines[path] = inventory.count_lines(data)
+                languages[lang] = languages.get(lang, 0) + lines[path]
         s.finish()
-    return Inventory(list(entries.values()), languages)
+    return Inventory(list(entries.values()), languages, lines)
 
 
 def _write(root: Path, real_root: str, path: str, data: bytes, safe_folders: set[str]) -> str | None:

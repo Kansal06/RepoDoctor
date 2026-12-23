@@ -35,6 +35,7 @@ rules["@typescript-eslint/no-unused-vars"] = [
   "error",
   { ignoreRestSiblings: true, args: "none", caughtErrors: "none", vars: "local" },
 ];
+rules.complexity = ["error", 15]; // Not a problem in the report: it only counts for the score. The same number as in ruff.toml.
 
 // Overloads and merged declarations are normal TypeScript.
 export const typescript = {

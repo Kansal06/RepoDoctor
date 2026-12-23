@@ -46,6 +46,31 @@ export interface Safety {
   controls: Control[];
 }
 
+export interface Area {
+  key: string;
+  weight: number;
+  /** The category of the problems behind this area, if there are any. */
+  category: string | null;
+  /** Null when the area was not checked, or when the project does not need it. */
+  points: number | null;
+  needed: boolean;
+  partial: boolean;
+  reason: string | null;
+  items: { text: string; ok: boolean; lost: number; paths: string[] }[];
+}
+
+export interface Score {
+  /** Null when there is no score. Then `reason` says why. */
+  total: number | null;
+  reason: string | null;
+  /** Whether the total was held down because not everything was checked. */
+  limited?: boolean;
+  areas: Area[];
+  /** The area to start with, and the total when everything in it is solved. */
+  focus?: string;
+  after?: number;
+}
+
 export interface Scan {
   id: number;
   repository: { id: number; owner: string; name: string; url: string };
@@ -66,6 +91,8 @@ export interface Scan {
   checks: Check[];
   safety: Safety | null;
   severities: Counts;
+  /** Null for a scan from before the score existed. */
+  score: Score | null;
   verdict: string | null;
   /** Whether the Fix button has a repair for at least one problem. */
   fixable: boolean;
@@ -182,6 +209,8 @@ export interface Repository {
     gaps?: number;
     /** Whether any check gave a result. */
     checked?: boolean;
+    /** Points out of 100, or null when the scan has no score. */
+    score?: number | null;
   };
 }
 
