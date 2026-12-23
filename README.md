@@ -12,7 +12,7 @@ What is new is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Give it to someone else
 
-The newest ZIP file is on the page [Releases](https://github.com/Kansal06/RepoDoctor/releases). While this repository is private, only people with access to it can open that page, so send them the file.
+The newest ZIP file is on the page [Releases](https://github.com/Kansal06/RepoDoctor/releases).
 
 To build a ZIP file for people who only want to use RepoDoctor, commit first, then run this in the project folder:
 
@@ -419,7 +419,7 @@ The page tests use Microsoft Edge and made-up data. Build the page first, then r
 npm run e2e
 ```
 
-GitHub runs all of this for every pull request and every push to `main`, in `.github/workflows/tests.yml`. It also installs RepoDoctor from its own ZIP file. In a private repository, each run uses about 15 of the free minutes.
+GitHub runs all of this for every pull request and every push to `main`, in `.github/workflows/tests.yml`. It also installs RepoDoctor from its own ZIP file.
 
 To work on the page, start RepoDoctor in one terminal. In a second terminal, run this in `frontend` and open the address it prints. The Vite server passes `/api` requests to port 8765.
 
