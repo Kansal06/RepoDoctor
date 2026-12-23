@@ -4,7 +4,7 @@ import { number, plural, withQuery } from "./lib";
 import { describe } from "./Panel";
 import { Icon, Link, Pill, SeverityPills, total } from "./ui";
 
-const FIRST = 4;
+const FIRST = 4, PRINTED = 20;
 
 /** `covered` is the number of problems in all steps. A check can find more than the server keeps. */
 export function Steps({ scan, steps, count, covered, error }: {
@@ -26,10 +26,10 @@ export function Steps({ scan, steps, count, covered, error }: {
       </div>
       {error && <p role="alert" className="error"><Icon name="warn" className="s" />{error}</p>}
       {!!steps?.length && <ol className="fix">
-        {steps.slice(0, all ? undefined : FIRST).map((step, i) => {
+        {steps.slice(0, all ? undefined : PRINTED).map((step, i) => {
           const { title, sub } = describe(step);
           return (
-            <li key={step.key}>
+            <li key={step.key} className={all || i < FIRST ? "" : "paper"}>
               <Link to={withQuery({ step: step.key, finding: null })}>
                 <span className="step">{i + 1}</span>
                 <div className="grow">
@@ -43,6 +43,7 @@ export function Steps({ scan, steps, count, covered, error }: {
           );
         })}
       </ol>}
+      {!all && count > PRINTED && <p className="paper soft small">{plural(count - PRINTED, "more step")} in RepoDoctor.</p>}
       {steps && steps.length > FIRST && (
         <button type="button" className="btn wide" aria-expanded={all} onClick={() => setAll(!all)}>
           {all ? "Show fewer steps" : steps.length < count ? `Show the first ${steps.length} steps` : `Show all ${steps.length} steps`}

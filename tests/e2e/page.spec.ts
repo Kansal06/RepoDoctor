@@ -766,6 +766,58 @@ test('graph shows real totals and marks the incomplete scan on keyboard focus', 
   await expect.poll(() => points.last().getByText('1 problem', { exact: true }).evaluate(el => el.getBoundingClientRect().width)).toBe(0)
 })
 
+test('the graph shows the score, and the problems on request', async ({ page }) => {
+  const past = (id: number, total: number | null, critical: number) =>
+    ({ id, finished_at: `2026-12-${id - 20}T08:30:00Z`, severities: critical ? { critical } : {}, gaps: 0, score: total })
+  const scored = scan({ safety: safety(), score: score(96) })
+  const state: State = { scan: scored, history: [past(39, null, 5), past(40, 60, 4), past(41, 61, 4), past(42, 96, 0)] }
+  await install(page, state)
+  await page.goto(reportURL)
+  const graph = main(page).locator('section.trend')
+  const points = graph.getByRole('list', { name: 'Scans, oldest first' }).getByRole('listitem')
+  await expect(graph.getByRole('heading')).toHaveText('Score over time')
+  await expect(graph).toContainText('35 points higher than the scan before.')
+  await expect(points).toHaveText([/60 of 100 points, 4 problems/, /61 of 100 points/, /96 of 100 points, 0 problems/])
+  await button(graph, 'Problems').click()
+  await expect(graph.getByRole('heading')).toHaveText('Problems over time')
+  await expect(graph).toContainText('4 fewer than the scan before.')
+  await expect(points).toHaveCount(4) // the old scan has no score, but it has problems
+  await noOverflow(page)
+
+  state.history = [past(41, null, 1), past(42, 96, 0)] // one score is not a line
+  await page.reload()
+  await expect(graph.getByRole('heading')).toHaveText('Problems over time')
+  await expect(button(graph, 'Score')).toHaveCount(0)
+})
+
+test('Save as PDF prints the whole report in light colours', async ({ page }) => {
+  await page.clock.setFixedTime(clockTime)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  const findings = [finding(), ...Array.from({ length: 24 }, (_, i) => osv(20 + i, 'package-' + i, '1.0', '1.2', 'critical'))]
+  const long = scan({ safety: safety(), gaps: true, findings, score: score(61, { packages: 13, upkeep: 72 }, { limited: true }), ...repoNames })
+  await install(page, { scan: long, findings })
+  await page.addInitScript(() => { window.print = () => { document.body.dataset.printed = 'yes' } })
+  await page.goto(reportURL)
+  const fixes = section(page, 'Fix these first')
+  await expect(fixes.getByRole('link')).toHaveCount(4)
+  await button(page, 'Save as PDF').click()
+  await expect(page.locator('body')).toHaveAttribute('data-printed', 'yes')
+
+  await page.emulateMedia({ media: 'print' })
+  await page.setViewportSize({ width: 718, height: 1000 }) // the width of A4 between its margins
+  await expect(main(page)).toContainText('Report by RepoDoctor on 22 Dec 2026 for commit a1b2c3d of main.')
+  await expect(page.locator('.hero')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  await expect(fixes.getByRole('link')).toHaveCount(20)
+  await expect(fixes).toContainText('5 more steps in RepoDoctor.')
+  await expect(main(page).getByRole('button')).toHaveCount(0)
+  await expect(problems(page)).toBeHidden()
+  for (const reason of await page.locator('.points .why').all()) await expect(reason).toBeVisible() // also in a closed area
+  await noOverflow(page)
+  await page.screenshot({ path: 'test-results/shots/paper.png', fullPage: true })
+  const pages = (await page.pdf({ path: 'test-results/shots/paper.pdf', format: 'A4', printBackground: true })).toString('latin1').match(/\/Type \/Page\b/g)!.length
+  expect(pages).toBeLessThan(7)
+})
+
 test('category totals exclude notices and package steps combine versions and advisories', async ({ page }) => {
   const docs = finding(group({ key: '4'.repeat(16), check: 'readme', category: 'Documentation',
     rule_id: 'readme:missing', title: 'Add a README', message: 'No README found.' }), 24)

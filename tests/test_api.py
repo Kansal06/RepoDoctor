@@ -208,12 +208,12 @@ def test_one_finding(done):
 
 
 def test_history(done):
-    def scan(state="completed", branch="main", ref=None, safety='{"controls": []}'):
+    def scan(state="completed", branch="main", ref=None, safety='{"controls": []}', score=None):
         with done.db.write() as db:
             return db.execute(
-                "INSERT INTO scan (repository_id, state, branch, requested_ref, safety, severities, finished_at,"
-                " created_at, app_version, ruleset_version) VALUES (1,?,?,?,?,'{\"low\": 2}','then','','','')",
-                (state, branch, ref, safety)).lastrowid
+                "INSERT INTO scan (repository_id, state, branch, requested_ref, safety, score, severities, finished_at,"
+                " created_at, app_version, ruleset_version) VALUES (1,?,?,?,?,?,'{\"low\": 2}','then','','','')",
+                (state, branch, ref, safety, score)).lastrowid
 
     def history(scan):
         return done.client.get(f"/api/scans/{scan}/history").json()["items"]
@@ -222,13 +222,15 @@ def test_history(done):
     old, other, failed, last = scan(safety=None), scan(branch="dev", ref="dev"), scan("failed", None), scan()
     assert [s["id"] for s in history(last)] == [first, old, last]
     assert [s["gaps"] for s in history(last)] == [1, 1, 0]  # no ClamAV, no safety check yet
-    assert history(last)[1] == {"id": old, "finished_at": "then", "severities": {"low": 2}, "gaps": 1}
+    assert history(last)[1] == {"id": old, "finished_at": "then", "severities": {"low": 2}, "gaps": 1, "score": None}
     assert [s["id"] for s in history(old)] == [first, old]
     assert [s["id"] for s in history(failed)] == [first, old]
     assert [s["id"] for s in history(other)] == [other]
     assert [s["id"] for s in history(scan("failed", None, "dev", None))] == [other]
     listed, = done.client.get("/api/repositories").json()["items"]
     assert listed["scan"]["gaps"] == 0  # a failed scan has no safety check either
+    scored = [scan(score=s) for s in ('{"version": 1, "total": 70}', '{"version": 2, "total": 60}', '{"version": 2, "total": 96}')]
+    assert [s["score"] for s in history(scored[-1])][-3:] == [None, 60, 96]  # the first one was counted with other rules
     more = [scan() for _ in range(12)]
     assert [s["id"] for s in history(more[-1])] == more
     assert code(done.client.get("/api/scans/999/history")) == (404, "scan_not_found")

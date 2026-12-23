@@ -348,7 +348,10 @@ class Database:
     def history(self, scan: int) -> list[sqlite3.Row]:
         """The newest completed scans of the same repository and branch up to this one, oldest first."""
         return self.connection.execute(
-            f"SELECT s.id, s.finished_at, s.severities, {GAPS} AS gaps FROM scan s JOIN scan this ON this.id=?"
+            f"SELECT s.id, s.finished_at, s.severities, {GAPS} AS gaps,"
+            # Points that were counted with other rules cannot be compared.
+            " CASE WHEN json_extract(s.score, '$.version')=json_extract(this.score, '$.version')"
+            " THEN json_extract(s.score, '$.total') END AS score FROM scan s JOIN scan this ON this.id=?"
             " WHERE s.repository_id=this.repository_id AND s.id<=this.id AND s.state='completed'"
             # The branch is stored when a scan completes. Before that, no requested branch means the default one.
             " AND s.branch=COALESCE(this.branch, this.requested_ref, (SELECT branch FROM scan d WHERE"

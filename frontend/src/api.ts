@@ -165,6 +165,7 @@ export interface Past {
   finished_at: string;
   severities: Counts;
   gaps: number;
+  score: number | null;
 }
 
 export interface Findings {

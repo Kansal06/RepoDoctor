@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, errorText, type Counts, type Scan, type Step } from "./api";
 import { Checks } from "./Checks";
-import { date, go, list, number, plural, withQuery } from "./lib";
+import { date, go, list, number, plural, withQuery, withYear } from "./lib";
 import { Panel } from "./Panel";
 import { Problems } from "./Problems";
 import { Safety } from "./Safety";
@@ -40,6 +40,7 @@ export function Report({ scan, problem, sending, onScan }: Props) {
         <button type="button" className={`btn ${scan.fixable ? "" : "main"}`} onClick={() => show("fix")}><Icon name="docs" />See what to fix</button>
       )}
       <button type="button" className={`btn ${done ? "" : "main"}`} disabled={sending} onClick={onScan}><Icon name="refresh" />Scan again</button>
+      {done && !nothing && <button type="button" className="btn" title="Opens the print window. Choose “Save as PDF” there." onClick={() => window.print()}><Icon name="download" />Save as PDF</button>}
       <button type="button" className="btn plain" onClick={() => { setError(null); setRemoving(true); }}><Icon name="trash" />Delete</button>
     </div>
   );
@@ -66,6 +67,12 @@ export function Report({ scan, problem, sending, onScan }: Props) {
           {score && !scored && <p className="soft">{score.reason}</p>}
           {done && !bad && !nothing && !scan.score && <p className="soft">Scan again to get a score out of 100.</p>}
           {!done && <p className="soft">No results were saved.</p>}
+          {done && (
+            <p className="paper soft small any">
+              Report by RepoDoctor on {withYear(scan.finished_at!)}{scan.commit && ` for commit ${scan.commit.slice(0, 7)}`}{scan.branch && ` of ${scan.branch}`}.
+              It is a guide and can miss problems.
+            </p>
+          )}
           {buttons}
         </div>
         {scored ? <Ring scan={scan} score={scored} /> : done && !nothing && <Donut scan={scan} />}
