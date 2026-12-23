@@ -35,7 +35,9 @@ export function describe(step: Step): { title: string; sub: string; fix: string 
   }
   let title = step.title.replace(/^Disallow /, "Avoid ");
   // "AWS key" keeps its capitals.
-  if (check === "gitleaks") title = `Check the ${step.title.replace(/^[A-Z](?![A-Z])/, (c) => c.toLowerCase())}${step.count > 1 ? "s" : ""}`;
+  const secret = `Check the ${step.title.replace(/^[A-Z](?![A-Z])/, (c) => c.toLowerCase())}`;
+  if (check === "gitleaks") title = secret + (step.count > 1 ? "s" : "");
+  if (check === "history") title = secret;
   if (check === "safety" && path) title = `${step.severity === "critical" ? "Do not open" : "Look at"} ${path}`;
   return { title, sub: path ?? (step.files ? plural(step.files, "file") : "Whole project"), fix: step.remediation };
 }
@@ -45,12 +47,13 @@ export function words(f: Finding): [string, string] {
   // The message names the package and the flaw. Without a secret check it is withheld and equals the title.
   if (f.check_key === "osv" && f.message.includes(": "))
     return [f.message.slice(f.message.indexOf(": ") + 2), `${f.details.package ?? checkName("osv")} ${f.details.version ?? ""}`.trim()];
-  const named = f.check_key === "gitleaks" || f.check_key === "safety";
+  const named = ["gitleaks", "history", "safety"].includes(f.check_key);
   return [(!named && f.message) || f.title, checkName(f.check_key)];
 }
 
 export function place(f: Finding, path = f.path): string {
   if (!path) return "Whole project";
+  if (f.details.commit) return `${path}, line ${f.details.line}, in version ${f.details.commit.slice(0, 7)}`;
   return path + (f.details.member ? ` > ${f.details.member}` : f.start_line ? `, line ${f.start_line}` : "");
 }
 
@@ -221,7 +224,7 @@ function FindingPanel({ scan, id, back }: { scan: Scan; id: string; back: boolea
     ["Found by", found && [found.tool, found.version].filter(Boolean).join(" ")],
     ["Rule", f.rule_id.split(":").pop()],
     ["Confidence", f.confidence.charAt(0).toUpperCase() + f.confidence.slice(1)],
-    ["Commit", scan.commit?.slice(0, 7)],
+    ["Commit", (f.details.commit ?? scan.commit)?.slice(0, 7)],
   ];
   return (
     <Frame left={<>{button}<SeverityPill severity={f.severity} /></>} title={title} sub={sub}>

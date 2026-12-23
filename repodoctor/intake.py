@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import base64
 import errno
+import hashlib
 import os
 import re
 import shutil
+import zlib
 from collections import Counter
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -222,6 +224,41 @@ def fetch(git: Git, url: str, ref: str | None, commit: Commit, cancel: process.C
             continue
         break
     raise _explain(result, cancel, git.key is not None)
+
+
+def fetch_history(git: Git, url: str, sha: str, cancel: process.Cancel) -> tuple[list[str], bool]:
+    """Download the versions before this commit. Returns them newest first, with this one, and whether these are all."""
+    def too_big() -> bool:
+        return folder_size(git.repo) > limits.FETCH_MAX_DISK
+
+    done = git.run("history", "--git-dir", str(git.repo), "fetch", f"--depth={limits.HISTORY_COMMITS}", "--no-tags",
+                   "--no-recurse-submodules", "--no-auto-maintenance", url, sha, cancel=cancel, watch=too_big)
+    if done.outcome == "output_limit" or done.outcome == "exited" and too_big():
+        raise ScanError("history_too_large", f"The old versions need more than {limits.FETCH_MAX_DISK // limits.MB} MB, "
+                        "so they were not checked.")
+    if done.outcome != "exited" or done.exit_code != 0:
+        raise _explain(done, cancel, git.key is not None)
+    listed = git.run("versions", "--git-dir", str(git.repo), "rev-list", sha, cancel=cancel)
+    versions = listed.stdout.read_text("ascii").split() if listed.outcome == "exited" and listed.exit_code == 0 else []
+    if not versions:
+        cancel.check()
+        raise ScanError("git_failed", "Git could not list the old versions.")
+    return versions, not (git.repo / "shallow").exists()
+
+
+def add_commit(git: Git, name: str, content: bytes) -> str:
+    """Write a commit with one file and no parent into our own copy, dated 1970."""
+    def add(kind: str, data: bytes) -> str:
+        raw = f"{kind} {len(data)}".encode() + b"\0" + data
+        oid = hashlib.sha1(raw, usedforsecurity=False).hexdigest()
+        path = git.repo / "objects" / oid[:2] / oid[2:]
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(zlib.compress(raw))
+        return oid
+
+    tree = add("tree", b"100644 " + name.encode() + b"\0" + bytes.fromhex(add("blob", content)))
+    who = "RepoDoctor <> 0 +0000"
+    return add("commit", f"tree {tree}\nauthor {who}\ncommitter {who}\n\nplanted\n".encode())
 
 
 def folder_size(folder: Path) -> int:

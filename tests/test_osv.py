@@ -107,6 +107,7 @@ def test_merge_sources_and_aliases(tmp_path):
 
 @pytest.mark.parametrize(("name", "text"), [
     ("package.json", _JS), ("Pipfile", '[dev-packages]\nrequests="*"'),
+    ("build.gradle", "dependencies {\n    implementation 'org.yaml:snakeyaml:1.26'\n}"), ("build.gradle.kts", 'dependencies {\n  testImplementation(libs.junit)\n}'),
     ("setup.py", "setup(install_requires=['requests'])"), ("setup.cfg", "[options]\ninstall_requires=requests"),
     ("pyproject.toml", _PY), ("pyproject.toml", '[tool.poetry.dependencies]\nrequests="*"'),
     ("pyproject.toml", '[dependency-groups]\ntest=["pytest"]'),
@@ -267,6 +268,29 @@ def test_real_scanner(tmp_path):
     assert any("CVE-2020-7598" in f.details["advisories"] for f in report.findings)
     assert any(f.details["package"] == "requests" for f in report.findings)
     assert "Package names and versions were sent to osv.dev." in report.notes
+
+
+def test_real_scanner_with_java(tmp_path):
+    exe = Path.home() / "scoop/apps/osv-scanner/current/osv-scanner.exe"
+    if not exe.is_file():
+        pytest.skip("OSV-Scanner is not installed.")
+    asks = "<dependencies><dependency><groupId>org.yaml</groupId><artifactId>snakeyaml</artifactId>%s</dependency></dependencies>"
+    pom = "<project><modelVersion>4.0.0</modelVersion><groupId>x</groupId><artifactId>%s</artifactId><version>1</version>%s</project>"
+    parent = "<parent><groupId>x</groupId><artifactId>p</artifactId><version>1</version></parent>"
+    ctx = context(tmp_path, {
+        "pom.xml": pom % ("p", "<packaging>pom</packaging><dependencyManagement>" + asks % "<version>1.26</version>" + "</dependencyManagement>"),
+        "child/pom.xml": pom % ("c", parent + asks % ""),
+        "empty/pom.xml": pom % ("e", ""),
+        "gradle/build.gradle": "plugins { id 'java' }\ndependencies { }\n  api 'org.yaml:snakeyaml:1.26'\n",
+        "gradle/gradle.lockfile": "# note\norg.yaml:snakeyaml:1.26=runtimeClasspath\nempty=\n",
+        "plain/build.gradle": "task compile { }\napply plugin: 'java'\n",
+    })
+    report = osv.OsvCheck(Tools(Path(sys.executable), None, None, None, None, exe)).run(ctx)
+    # A pom.xml does not say what its packages bring along. The Gradle lockfile does.
+    assert (report.status, report.analysed) == (Status.partial, 1) and "child" in report.reason
+    assert {tuple(f.details["sources"]) for f in report.findings} == {("child/pom.xml", "gradle/gradle.lockfile")}
+    assert {(f.details["package"], f.details["ecosystem"], f.details["version"]) for f in report.findings} == {("org.yaml:snakeyaml", "Maven", "1.26")}
+    assert osv.common_fix([f.details for f in report.findings]) == "2.0"
 
 
 def package(name, version, ecosystem="npm", purl="", groups=()):

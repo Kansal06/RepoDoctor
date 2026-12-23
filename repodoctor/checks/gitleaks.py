@@ -57,7 +57,7 @@ def _pattern(rule: str) -> re.Pattern | None:
         return re.compile(text.replace("(?i)", ""), flags) if text else None
 
 
-def _values(rule: str, match: str) -> tuple[str, ...]:
+def values(rule: str, match: str) -> tuple[str, ...]:
     """What to withhold everywhere. Gitleaks reports the whole match, such as api_key = "VALUE", but the
     value alone may appear in other places."""
     pattern, found = _pattern(rule), {match}
@@ -85,7 +85,7 @@ def _decoded(text: str) -> str | None:
         return None
 
 
-def _fake_key() -> str:
+def fake_key() -> str:
     # Gitleaks ignores keys with too little variety, so ask for 12 different characters out of 16.
     while True:
         body = "".join(secrets.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") for _ in range(16))
@@ -111,7 +111,7 @@ class GitleaksCheck:
 
     def run(self, ctx: base.Context) -> CheckResult:
         total = ctx.eligible.total
-        planted, first, second = f"rd-{secrets.token_hex(8)}.txt", _fake_key(), _fake_key()
+        planted, first, second = f"rd-{secrets.token_hex(8)}.txt", fake_key(), fake_key()
         fake = f'a = "{first}"\n  b = "{second}"\n'.encode()
         (ctx.root / planted).write_bytes(fake)
         report_path = ctx.scratch / "gitleaks.sarif"
@@ -151,29 +151,28 @@ class GitleaksCheck:
             unknown_place |= place is None
             end_line, match = place or (r.end_line, "")
             severity, confidence = rules.secret(r.rule_id, r.path)
-            values = _values(r.rule_id, match)
+            found = values(r.rule_id, match)
             # Gitleaks repeats a secret when it decodes a part of it. The same rule at the same place is one problem.
             key = (r.rule_id, r.path, r.start_line, r.start_column)
             if same := findings.get(key):
-                end_line, values = max(end_line or 0, same.end_line or 0) or None, (*same.values, *values)
+                end_line, found = max(end_line or 0, same.end_line or 0) or None, (*same.values, *found)
             findings[key] = RawFinding(
-                rule_id=f"gitleaks:{r.rule_id}", title=_title(r.rule_id), severity=severity,
+                rule_id=f"gitleaks:{r.rule_id}", title=title(r.rule_id), severity=severity,
                 confidence=confidence, message=about.get(r.rule_id, {}).get("description") or "This text matches a secret pattern.",
                 remediation=_REMEDIATION, path=r.path, start_line=r.start_line, end_line=end_line,
-                is_secret=True, values=values,
+                is_secret=True, values=found,
             )
-        log = _ANSI.sub("", done.stderr.read_text("utf-8", "replace"))
         problem = None
-        if report.outside or report.tool_errors or _WARNING.search(log):
+        if report.outside or report.tool_errors or warned(done.stderr):
             problem = ("tool_warning", "Gitleaks reported a problem while reading files.")
-        elif not (scanned := _SCANNED.search(log)):
+        elif not (scanned := _SCANNED.search(_log(done.stderr))):
             problem = ("coverage_unverified", "Gitleaks did not say how much it read.")
         elif int(scanned[1]) != len(fake) + sum(ctx.inventory.by_path[p].size for p in ctx.eligible.paths):
             problem = ("coverage_unverified", "The amount of text Gitleaks read does not match the files.")
         result = base.conclude(
             ctx.eligible, None if problem else len(ctx.eligible.paths), list(findings.values()), problem=problem, exit_code=done.exit_code,
             notes=[
-                "Only the current commit was searched. Earlier commits and archives were not.",
+                "This is about the current files. Another check reads the old versions. Archives are not read.",
                 "Lockfiles, images, fonts and some vendored files are skipped by the rules.",
                 "Gitleaks does not list the files it reads. RepoDoctor checks each run with planted fake secrets "
                 "and the amount of text read.",
@@ -182,6 +181,15 @@ class GitleaksCheck:
         )
         result.lines_trusted = problem is None and not unknown_place
         return result
+
+
+def _log(path) -> str:
+    return _ANSI.sub("", path.read_text("utf-8", "replace"))
+
+
+def warned(log) -> bool:
+    """Whether Gitleaks complained about anything but the secrets it found."""
+    return _WARNING.search(_log(log)) is not None
 
 
 def _place(r: sarif.SarifResult, shift: dict[int, int | None], lines: list[bytes]) -> tuple[int, str] | None:
@@ -210,5 +218,5 @@ def _shift(columns: tuple[int | None, int | None], start: int) -> int | None:
     return shift if columns[1] - (start + 19) == shift and abs(shift) <= 2 else None
 
 
-def _title(rule: str) -> str:
+def title(rule: str) -> str:
     return "Possible " + " ".join(_WORDS.get(w, w) for w in rule.split("-"))

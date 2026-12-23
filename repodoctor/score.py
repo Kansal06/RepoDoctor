@@ -11,7 +11,7 @@ from .checks.readme import LICENSE
 from .inventory import language
 from .models import GAPS, SEVERITIES, USABLE, CheckResult, Inventory, Status
 
-VERSION = 1
+VERSION = 2
 # Share of the total in percent, and the category of the problems behind an area
 AREAS = {
     "security": (25, "Security"), "code": (20, "Code quality"), "tests": (15, None), "docs": (15, "Documentation"),
@@ -25,7 +25,8 @@ MAX_LINES = 500
 _RANGE = {"critical": (0, 39), "high": (40, 59), "unrated": (40, 59), "medium": (60, 84), "low": (85, 97)}
 _WEIGHT = {"critical": 10, "high": 4, "unrated": 4, "medium": 1.5, "low": 0.4}
 
-_LINTED = {"Python", "JavaScript", "TypeScript"}
+_LINTED = {"Python", "JavaScript", "TypeScript", "Java"}
+_LINTERS = ("ruff", "eslint", "pmd")
 _NOT_CODE = {None, "HTML", "CSS", "SCSS", "SQL", "Shell", "PowerShell", "Jupyter Notebook"}
 _TEST = re.compile(
     r"(^|/)(tests?|__tests__|specs?|e2e|cypress)/|(^|/)test_[^/]*\.\w+$|_tests?\.\w+$|(^|/)conftest\.py$"
@@ -33,7 +34,7 @@ _TEST = re.compile(
 _HELPER = re.compile(r"(^|/)(conftest|__init__)\.py$")  # stands next to tests, but is none
 # Package files that OSV-Scanner could read, but RepoDoctor does not yet
 _OTHER_PACKAGES = re.compile(
-    r"(^|/)(pom\.xml|build\.gradle(\.kts)?|go\.mod|cargo\.(toml|lock)|composer\.(json|lock)|gemfile(\.lock)?|pubspec\.yaml|mix\.exs"
+    r"(^|/)(go\.mod|cargo\.(toml|lock)|composer\.(json|lock)|gemfile(\.lock)?|pubspec\.yaml|mix\.exs"
     r"|package\.swift|packages\.config|[^/]+\.(cs|fs|vb)proj)$", re.I)
 _CI = re.compile(
     r"\.github/workflows/[^/]+\.ya?ml|\.gitlab-ci\.yml|\.travis\.yml|\.circleci/config\.yml|azure-pipelines\.yml"
@@ -52,7 +53,7 @@ def calculate(results: dict[str, CheckResult], reasons: dict[str, str | None], s
     if safety["critical"] or safety["blocked"]:
         return {"version": VERSION, "total": None, "reason": "There is no score, because the other checks were not run.", "areas": []}
     missing = CheckResult(Status.unavailable)
-    results = {k: results.get(k, missing) for k in ("safety", "gitleaks", "ruff", "eslint", "osv", "readme", "links")}
+    results = {k: results.get(k, missing) for k in ("safety", "gitleaks", "history", *_LINTERS, "osv", "readme", "links")}
     reasons = {k: reasons.get(k) for k in results}
     areas = {"security": _security(results, reasons, safety), "code": _code(results, reasons, inventory),
              **_project(results, root, inventory), "docs": _docs(results, reasons), "packages": _packages(results, reasons, inventory)}
@@ -117,8 +118,8 @@ def _worst(findings, good: str, one: str, many: str, partial: bool) -> dict:
 def _security(results, reasons, safety) -> dict:
     if results["gitleaks"].status not in USABLE:
         return {"reason": reasons["gitleaks"]}
-    gap = results["gitleaks"].status in GAPS or any(c["status"] in ("limit", "unverified") or c["reason"] for c in safety["controls"])
-    return _worst(results["safety"].findings + results["gitleaks"].findings,
+    gap = any(results[k].status in GAPS for k in ("gitleaks", "history")) or any(c["status"] in ("limit", "unverified") or c["reason"] for c in safety["controls"])
+    return _worst([f for k in ("safety", "gitleaks", "history") for f in results[k].findings],
                   "No passwords, keys or suspicious files found", "problem", "problems", gap)
 
 
@@ -126,7 +127,7 @@ def _packages(results, reasons, inventory: Inventory) -> dict:
     osv = results["osv"]
     if osv.status is Status.not_applicable:
         if any(_OTHER_PACKAGES.search(p) for p in inventory.by_path):
-            return {"reason": "RepoDoctor can only check the packages of Python and JavaScript projects."}
+            return {"reason": "RepoDoctor can only check the packages of Python, JavaScript and Java projects."}
         return {"needed": False, "reason": "There are no package files."}
     if osv.status not in USABLE:
         return {"reason": reasons["osv"]}
@@ -134,11 +135,11 @@ def _packages(results, reasons, inventory: Inventory) -> dict:
 
 
 def _code(results, reasons, inventory: Inventory) -> dict:
-    checks = {k: results[k] for k in ("ruff", "eslint") if results[k].status is not Status.not_applicable}
+    checks = {k: results[k] for k in _LINTERS if results[k].status is not Status.not_applicable}
     other = sum(n for lang, n in inventory.languages.items() if lang not in _NOT_CODE | _LINTED)
     if not checks:
         if other:
-            return {"reason": "RepoDoctor can only check Python and JavaScript code for mistakes."}
+            return {"reason": "RepoDoctor can only check Python, JavaScript and Java code for mistakes."}
         return {"needed": False, "reason": "There is no program code."}
     usable = [r for r in checks.values() if r.status in USABLE]
     findings = [f for r in usable for f in r.findings]
@@ -217,7 +218,7 @@ def _project(results, root: Path, inventory: Inventory) -> dict[str, dict]:
 def _upkeep(results, inventory: Inventory, own: list[str]) -> dict:
     if not own:
         return {"needed": False, "reason": "There is no program code apart from the tests."}
-    checks = [results[k] for k in ("ruff", "eslint") if results[k].status is not Status.not_applicable]
+    checks = [results[k] for k in _LINTERS if results[k].status is not Status.not_applicable]
     total = sum(inventory.lines[p] for p in own)
     long = sorted((p for p in own if inventory.lines[p] > MAX_LINES), key=lambda p: -inventory.lines[p])
     names = set(own)

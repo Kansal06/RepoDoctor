@@ -25,7 +25,7 @@ const code = (page: Page) => dialog(page).getByRole('region', { name: 'The code'
 const step = (page: Page) => section(page, 'Fix these first').getByRole('link', { name: /Unused import/ })
 const query = (page: Page) => Object.fromEntries(new URL(page.url()).searchParams)
 const noMatch = 'Nothing matches. Try another word or select Clear.'
-const checkLabels = ['Python code', 'JavaScript code', 'Passwords and keys', 'Packages', 'README', 'Links']
+const checkLabels = ['Python code', 'JavaScript code', 'Passwords and keys', 'Packages', 'README', 'Links', 'Java code', 'Old passwords']
 const forbidden = /\b(safe|secure|clean|healthy)\b/i
 
 const repoNames = { owner: 'w'.repeat(39), name: 'm'.repeat(100) }
@@ -265,19 +265,19 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await expect(main(page)).not.toContainText('%')
         await expect(page.getByRole('progressbar')).toHaveCount(0)
         await expect(button(page, 'Cancel')).toBeVisible()
-        await expect(main(page)).toContainText('3 of 8 steps done')
+        await expect(main(page)).toContainText('3 of 10 steps done')
         await inspect(page, 'running')
         state.offline = true
         await expect(page.getByRole('alert')).toHaveText('Reconnecting. The last known state is shown.')
         await expect(headline(page)).toHaveText('Checking the code')
-        for (const text of ['owner/name', '3 of 8 steps done', 'No problems', ...checkLabels])
+        for (const text of ['owner/name', '3 of 10 steps done', 'No problems', ...checkLabels])
           await expect(main(page)).toContainText(text)
         await inspect(page, 'stopped')
         state.scan = scan({ safety: safety() })
         state.offline = false
         await expect(button(page, 'See the report')).toBeVisible()
         await expect(page.getByRole('alert')).toHaveCount(0)
-        await expect(main(page)).toContainText('8 of 8 steps done')
+        await expect(main(page)).toContainText('10 of 10 steps done')
         await expect(button(page, 'Scan again')).toHaveCount(0)
         await inspect(page, 'finished-live')
         await button(page, 'See the report').click()
@@ -305,7 +305,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
           await expect(trend(page)).toContainText('This is the first scan.')
           await expect(problems(page)).toHaveCount(0)
           const checks = section(page, 'What was checked')
-          await expect(checks.getByText('No problems', { exact: true })).toHaveCount(gaps ? 2 : 5)
+          await expect(checks.getByText('No problems', { exact: true })).toHaveCount(gaps ? 4 : 7)
           if (gaps) await checkGaps(page)
           else await expect(checks).toContainText('Not needed here')
           await inspect(page, gaps ? 'zero-gaps' : 'zero')
@@ -367,7 +367,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
           if (name === 'threat') {
             await expect(headline(page)).toHaveText('1 dangerous file found')
             await expect(main(page)).toContainText('Do not download or open')
-            await expect(section(page, 'What was checked').getByText('Not checked', { exact: true })).toHaveCount(6)
+            await expect(section(page, 'What was checked').getByText('Not checked', { exact: true })).toHaveCount(8)
           }
           if (name === 'limit' || name === 'unverified') {
             await expect(headline(page)).toContainText('in what was checked')
@@ -413,7 +413,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await install(page, state)
         await page.goto(reportURL)
         await expect(page.getByRole('status')).toContainText('Looking for dangerous files')
-        await expect(main(page).getByText('Waiting', { exact: true })).toHaveCount(6)
+        await expect(main(page).getByText('Waiting', { exact: true })).toHaveCount(8)
         await inspect(page, 'safety-running')
         state.scan = scan({ state: 'running', safety: safety({ signature: ['suspicious', 2] }) })
         await expect(main(page)).toContainText('Suspicious files')
@@ -671,7 +671,7 @@ test('polls once a second, announces only stage changes and waits after completi
       expect(await announcements.jsonValue()).toEqual([])
     } else if (i === 2) {
       await expect(status).toHaveText(/Writing the report/)
-      await expect(main(page).getByText('No problems', { exact: true })).toHaveCount(6)
+      await expect(main(page).getByText('No problems', { exact: true })).toHaveCount(8)
     }
     await expect(button(page, i === 3 ? 'See the report' : 'Cancel')).toBeFocused()
     expect(await page.evaluate(() => scrollY)).toBeGreaterThan(100) // no jump to the top
@@ -932,6 +932,18 @@ test('search waits 250 ms, stays out of the URL and ignores a late reply', async
   await expect(results(page)).toHaveCount(10)
 })
 
+test('a secret in an old version names the version and the line there', async ({ page }) => {
+  const made = group({ check: 'history', category: 'Security', rule_id: 'history:aws-access-token', title: 'Possible AWS key in old versions',
+    details: { commit: 'f'.repeat(40), line: 12 }, severity: 'high' })
+  const findings = [{ ...finding(made, 1, 'config/prod.env', 12), start_line: null as never, end_line: null as never, excerpt: null as never }]
+  await install(page, { scan: scan({ safety: safety(), findings }), findings })
+  await page.goto(reportURL + '&finding=1')
+  await expect(dialog(page).getByRole('heading', { level: 2 })).toHaveText('Possible AWS key in old versions')
+  await expect(dialog(page)).toContainText('config/prod.env, line 12, in version fffffff')
+  await expect(section(page, 'Fix these first')).toContainText('Check the possible AWS key in old versions')
+  await expect(dialog(page)).not.toContainText('a1b2c3d')
+})
+
 test('deep link, Escape, unknown finding and unknown step preserve filters', async ({ page }) => {
   await install(page, report())
   const filtered = reportURL + '&severity=low'
@@ -1139,7 +1151,7 @@ test('a suspicious file does not hide that known malware was not looked for', as
   await expect(button(page, 'Cancel')).toBeVisible()
   Object.assign(state, completed([program], safety({ malware: ['suspicious', 1, noClamAV] })))
   await expect(main(page)).toContainText('this could not be fully checked: dangerous files')
-  await expect(main(page)).toContainText('7 of 8 steps done, 1 not fully')
+  await expect(main(page)).toContainText('9 of 10 steps done, 1 not fully')
   await button(page, 'See the report').click()
   await expect(main(page)).toContainText(/Not everything could be checked: dangerous files/)
   await expect(section(page, 'Where the problems are')).toContainText('1, not fully checked')

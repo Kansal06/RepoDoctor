@@ -25,15 +25,17 @@ export const worst = (counts: Counts | null) => SEVERITIES.find((s) => s !== "in
 export const CHECKS: Record<string, { name: string; icon: IconName; about: string }> = {
   safety: { name: "Dangerous files", icon: "shield", about: "Viruses, file bombs and hidden traps." },
   gitleaks: { name: "Passwords and keys", icon: "key", about: "Secrets left in the code by mistake." },
+  history: { name: "Old passwords", icon: "clock", about: "Secrets that were deleted, but are still in old versions." },
   osv: { name: "Packages", icon: "package", about: "Packages with known security holes." },
   ruff: { name: "Python code", icon: "python", about: "Likely mistakes in Python." },
   eslint: { name: "JavaScript code", icon: "js", about: "Likely mistakes in JavaScript and TypeScript." },
+  pmd: { name: "Java code", icon: "code", about: "Likely mistakes in Java." },
   readme: { name: "README", icon: "readme", about: "Does the project explain itself?" },
   links: { name: "Links", icon: "link", about: "Links that lead nowhere." },
 };
 export const checkName = (key: string) => CHECKS[key]?.name ?? key;
 /** For the middle of a sentence: README and the languages keep their capital. */
-export const inText = (name: string) => (/^(README|Python|JavaScript)/.test(name) ? name : name.charAt(0).toLowerCase() + name.slice(1));
+export const inText = (name: string) => (/^(README|Python|Java)/.test(name) ? name : name.charAt(0).toLowerCase() + name.slice(1));
 
 export const AREAS: Record<string, { name: string; icon: IconName; tone: Tone }> = {
   Security: { name: "Security", icon: "shield", tone: "violet" },

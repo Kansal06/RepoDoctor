@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import re
 
-VERSION = "2"
+VERSION = "3"
 
-# Unused or redundant code. Every other Ruff or ESLint rule we enable is a likely bug: medium.
+# Unused or redundant code. Every other Ruff, ESLint or PMD rule we enable is a likely bug: medium.
 _LOW_RUFF = {
     "F401", "F504", "F522", "F523", "F541", "F811", "F841", "F842",
     "B005", "B007", "B009", "B010", "B011", "B013", "B014", "B018", "B904", "B905",
@@ -15,6 +15,10 @@ _LOW_ESLINT = {
     "@typescript-eslint/no-unused-vars", "no-empty", "no-extra-boolean-cast", "no-regex-spaces",
     "no-shadow-restricted-names", "no-unused-labels", "no-unused-private-class-members",
     "no-useless-assignment", "no-useless-catch", "no-useless-escape", "preserve-caught-error",
+}
+_LOW_PMD = {
+    "EmptyCatchBlock", "EmptyControlStatement", "PreserveStackTrace", "UnnecessaryBooleanAssertion", "UnnecessaryImport",
+    "UnusedLabel", "UnusedLocalVariable", "UnusedPrivateField", "UnusedPrivateMethod",
 }
 _FIXED = {
     "readme:missing": "medium",
@@ -36,6 +40,8 @@ def severity(rule_id: str) -> str:
         return "low" if rule in _LOW_RUFF else "medium"
     if tool == "eslint":
         return "low" if rule in _LOW_ESLINT else "medium"
+    if tool == "pmd":
+        return "low" if rule in _LOW_PMD else "medium"
     return _FIXED[rule_id]
 
 
@@ -46,6 +52,11 @@ def secret(rule: str, path: str) -> tuple[str, str]:
     if _EXAMPLE_PATH.search(path):
         return "medium", "low"
     return "critical", "high"
+
+
+def old_secret(rule: str, path: str) -> tuple[str, str]:
+    """The same for a secret that only old versions have. It may be revoked already, and nobody can tell from here."""
+    return ("high", "medium") if secret(rule, path)[0] == "critical" else ("low", "low")
 
 
 def safety(kind: str, strong: bool) -> str:
@@ -61,7 +72,7 @@ def why(rule_id: str, level: str) -> str:
             "critical": "This was measured, or it matches a malware signature. Do not open this file before you have checked it.",
             "info": "RepoDoctor reached one of its limits here, so it did not read everything. This says nothing about intent.",
         }.get(level, "This often has an innocent reason. Check it before you use the repository.")
-    if tool in ("ruff", "eslint"):
+    if tool in ("ruff", "eslint", "pmd"):
         if rule_id in ("ruff:invalid-syntax", "eslint:syntax"):
             return "This file cannot run as it is, and the rest of it could not be checked."
         if level == "low":
@@ -69,6 +80,7 @@ def why(rule_id: str, level: str) -> str:
         return "This is likely a bug: the code can fail or do something other than intended."
     return {
         "gitleaks": "Anyone who can read this repository can use a real credential in it.",
+        "history": "Anyone who can open this repository can also open its old versions, and use a real credential there.",
         "osv": "This version has a published security flaw. Whether it can be reached depends on how it is used.",
         "links": "Readers who follow this link end up on an error page or in the wrong place.",
         "readme": "People use the README to decide whether and how to use the project.",

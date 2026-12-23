@@ -4,6 +4,7 @@ param(
     [string]$To = (Join-Path $env:LOCALAPPDATA 'Programs\RepoDoctor'),
     [string[]]$ShortcutsIn = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs')),
     [switch]$VirusScanner,
+    [switch]$JavaCheck,
     [switch]$Quiet  # no question and no start, for a test
 )
 $ErrorActionPreference = 'Stop'
@@ -26,6 +27,13 @@ $programs = @(
 # Only if the user wants it. The .lib and .pdb files are large and only for people who build programs with ClamAV.
 $clam = @{ Name = 'ClamAV 1.5.5'; Folder = 'clamav'; Exe = 'clamscan.exe'; MB = 226; Strip = 1; Skip = '--exclude', '*.lib', '--exclude', '*.pdb'; Sha256 = '90169f5e551010bfbd0208b50d9b2fa8988ef396cccbd46b0cc8cae03e22a4a4'
     Url = 'https://github.com/Cisco-Talos/clamav/releases/download/clamav-1.5.5/clamav-1.5.5.win.x64.zip' }
+# Only if the user wants it. PMD reads Java code, and needs Java to run.
+$java = @(
+    @{ Name = 'Java runtime 25.0.5.1'; Folder = 'java'; Exe = 'bin\java.exe'; MB = 59; Strip = 1; Sha256 = '3260a1b9899f30ac80d737daafc053042c525249f52d066101fbf81d78d73f25'
+       Url = 'https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jre_x64_windows_hotspot_25.0.5.1_2.zip' }
+    @{ Name = 'PMD 7.30.0'; Folder = 'pmd'; Exe = 'lib\pmd-cli-7.30.0.jar'; MB = 135; Strip = 1; Sha256 = '14fbf34dbcb51e895e27c33898cd6d7e9d028b1cc22ae23a5e8b100f7538446e'
+       Url = 'https://github.com/pmd/pmd/releases/download/pmd_releases%2F7.30.0/pmd-dist-7.30.0-bin.zip' }
+)
 
 function Stop-Setup([string]$Why) {
     Write-Host "`n  $Why`n" -ForegroundColor Yellow
@@ -80,6 +88,10 @@ if (-not $Quiet) {
         Write-Host '  Each check of a project then takes about 20 seconds longer.'
         $VirusScanner = (Read-Host "`n  Type y and press Enter to add it. Press only Enter to leave it out") -eq 'y'
     }
+    if (-not (Test-Path -LiteralPath "$To\programs\pmd.ok")) {
+        Write-Host "`n  Do you want to check Java code? It downloads 194 MB more and needs 330 MB more in the folder."
+        $JavaCheck = (Read-Host "`n  Type y and press Enter to add it. Press only Enter to leave it out") -eq 'y'
+    }
 }
 
 # Never touch a folder that belongs to something else.
@@ -114,6 +126,11 @@ if ($VirusScanner -or (Test-Path clamav.ok)) {  # an update keeps it
 } elseif (Test-Path clamav) {  # left over from an interrupted installation
     Remove-Item clamav -Recurse -Force
 }
+if ($JavaCheck -or (Test-Path pmd.ok)) {
+    foreach ($program in $java) { Get-Program $program }
+} else {
+    foreach ($old in 'java.ok', 'java', 'pmd') { if (Test-Path $old) { Remove-Item $old -Recurse -Force } }
+}
 
 Write-Step '3 of 3  Getting its packages. This takes a minute or two.'
 Set-Location -LiteralPath $To
@@ -130,7 +147,7 @@ if ($LASTEXITCODE) { Stop-Setup 'The JavaScript packages could not be installed.
 
 # RepoDoctor itself must find every program, and in this folder.
 Set-Location -LiteralPath $To
-& "$To\.venv\Scripts\python.exe" -c "from pathlib import Path; from repodoctor.__main__ import find_tools; here = Path.cwd().resolve(); raise SystemExit(any(v is None or not v.resolve().is_relative_to(here) for k, v in vars(find_tools()).items() if k != 'clamscan' or Path('programs/clamav.ok').exists()))"
+& "$To\.venv\Scripts\python.exe" -c "from pathlib import Path; from repodoctor.__main__ import find_tools; here = Path.cwd().resolve(); raise SystemExit(any(v is None or not v.resolve().is_relative_to(here) for k, v in vars(find_tools()).items() if k not in ('clamscan', 'java', 'pmd') or Path('programs', {'clamscan': 'clamav'}.get(k, k) + '.ok').exists()))"
 if ($LASTEXITCODE) { Stop-Setup 'Something is missing. Your virus scanner may have removed a file. Start this again.' }
 
 foreach ($place in $ShortcutsIn) {

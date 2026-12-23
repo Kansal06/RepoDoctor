@@ -34,6 +34,7 @@ def calculate(tmp_path, files=GOOD, about=NOTHING, reasons=None, **changes):
     code = [p for p in files if p.endswith(".py")]
     results = {
         "safety": CheckResult(Status.passed), "gitleaks": CheckResult(Status.passed), "osv": CheckResult(Status.passed),
+        "history": CheckResult(Status.passed), "pmd": CheckResult(Status.not_applicable),
         "ruff": CheckResult(Status.passed, analysed=len(code)) if code else CheckResult(Status.not_applicable),
         "eslint": CheckResult(Status.not_applicable), "links": CheckResult(Status.passed),
         "readme": CheckResult(Status.passed, facts={"sections": SECTIONS}), **changes,
@@ -54,7 +55,7 @@ def test_nothing_missing_is_100(tmp_path):
 
 @pytest.mark.parametrize(("severity", "one", "many"), [("critical", 39, 4), ("high", 59, 42), ("unrated", 59, 42), ("medium", 84, 62), ("low", 97, 86)])
 def test_the_worst_problem_decides_the_range(tmp_path, severity, one, many):
-    for check, area in (("gitleaks", "security"), ("safety", "security"), ("osv", "packages")):
+    for check, area in (("gitleaks", "security"), ("history", "security"), ("safety", "security"), ("osv", "packages")):
         assert calculate(tmp_path, **{check: CheckResult(Status.findings, findings=found(check, severity))})[1][area] == one
         assert calculate(tmp_path, **{check: CheckResult(Status.findings, findings=found(check, severity, 100))})[1][area] == many
     # Smaller problems lower it too, but one critical problem is always worse than any number of high ones.
@@ -107,14 +108,24 @@ def test_a_serious_problem_never_looks_good(tmp_path):
 
 def test_other_languages_are_a_gap(tmp_path):
     none = {"ruff": CheckResult(Status.not_applicable), "osv": CheckResult(Status.not_applicable)}
-    java = {**{k: v for k, v in GOOD.items() if not k.endswith(".py")}, "pom.xml": "", "src/main/App.java": "class App {}\n", "src/test/AppTest.java": "x\n",
-            ".github/workflows/ci.yml": "run: mvn -B verify\n"}
-    result, points = calculate(tmp_path, java, **none)
+    go = {**{k: v for k, v in GOOD.items() if not k.endswith(".py")}, "go.mod": "", "app.go": "package app\n", "app_test.go": "x\n",
+          ".github/workflows/ci.yml": "run: go test ./...\n"}
+    result, points = calculate(tmp_path, go, **none)
     assert points["code"] is points["packages"] is None and result["limited"] and result["total"] == 89 and points["tests"] == 100
-    result, points = calculate(tmp_path / "2", {**GOOD, "App.java": "x\n" * 50})
-    assert points["code"] == 100 and result["total"] == 89  # one Python file says little about a Java project
+    result, points = calculate(tmp_path / "2", {**GOOD, "app.go": "x\n" * 50})
+    assert points["code"] == 100 and result["total"] == 89  # one Python file says little about a Go project
     result, points = calculate(tmp_path / "3", {"LICENSE": "", "README.md": "", "index.html": "x\n"}, **none)
     assert not result["limited"] and points["code"] is points["packages"] is None
+
+
+def test_java_is_checked(tmp_path):
+    java = {**{k: v for k, v in GOOD.items() if not k.endswith(".py")}, "pom.xml": "", "src/main/App.java": "class App {}\n", "src/test/AppTest.java": "x\n",
+            ".github/workflows/ci.yml": "run: mvn -B verify\n"}
+    result, points = calculate(tmp_path, java, ruff=CheckResult(Status.not_applicable), pmd=CheckResult(Status.passed, analysed=2))
+    assert (result["total"], result["limited"], points["code"], points["packages"]) == (100, False, 100, 100)
+    result, points = calculate(tmp_path / "2", java, ruff=CheckResult(Status.not_applicable), pmd=CheckResult(Status.unavailable, "not_installed"),
+                               reasons={"pmd": "Not installed."})
+    assert points["code"] is None and result["total"] == 89
 
 
 def test_a_readme_that_nobody_could_read(tmp_path):
@@ -197,7 +208,7 @@ def test_saved_with_the_scan(lab, repo):
 
 
 def test_every_check_of_the_score_exists():
-    assert {c.key for c in ALL} == {"ruff", "eslint", "gitleaks", "osv", "readme", "links"}
+    assert {c.key for c in ALL} == {"ruff", "eslint", "pmd", "gitleaks", "history", "osv", "readme", "links"}
 
 
 def test_eslint_counts_complicated_functions(tmp_path, tools):

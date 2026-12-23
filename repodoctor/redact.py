@@ -236,7 +236,7 @@ def finalize(
             secret_lines.setdefault(f.path, set()).update(range(f.start_line, (f.end_line or f.start_line) + 1))
     # Without that check, names (paths, packages, versions) are still cleaned by shape and stored, because a
     # report without them is useless. Text that people write freely is withheld: excerpts, messages, descriptions.
-    clean = Cleaner((v for f in (secret.findings if secret else ()) for v in f.values), free_text=trusted)
+    clean = Cleaner((v for r in results.values() for f in r.findings for v in f.values), free_text=trusted)
     safe: list[SafeFinding] = []
     for key, result in results.items():
         safe += _check(key, result, about[key], root, inventory, trusted, secret_lines, clean, tick)

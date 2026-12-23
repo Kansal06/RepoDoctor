@@ -18,6 +18,7 @@ MAX_DEST_PATH = 240
 MAX_TREE_PATH_BYTES = 4096
 RESOLVE_TIMEOUT = 20
 FETCH_TIMEOUT = 150
+HISTORY_COMMITS = 5_000  # the newest ones, to look for old secrets
 METADATA_TIMEOUT = 8
 
 # Safety gate
@@ -45,7 +46,9 @@ KILL_WAIT = 3
 CHECK_TIMEOUTS = {
     "ruff": 60,
     "eslint": 120,
+    "pmd": 120,
     "gitleaks": 120,
+    "history": 150,  # with the download of the old versions
     "osv": 90,
     "readme": 30,
     "links": 30,

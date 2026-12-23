@@ -102,7 +102,7 @@ def _run(target, folder, tools, remote, checks, cancel, listener) -> Report:
         inventory = intake.write_workspace(git, commit.sha, root, cancel)
 
         listener.stage(Stage.checking)
-        done = run_checks(folder, root, inventory, checks, cancel, listener)
+        done = run_checks(folder, root, inventory, checks, cancel, listener, (git, url, commit.sha))
         gate.add_checks(safety, {c.key: (c.label, done[c.key][0]) for c in checks})
     if cancel.cancelled:
         raise process.Stopped("cancelled")
@@ -123,13 +123,13 @@ def _run(target, folder, tools, remote, checks, cancel, listener) -> Report:
     )
 
 
-def run_checks(folder, root, inventory, checks, cancel, listener) -> dict[str, tuple[CheckResult, Probe, int]]:
+def run_checks(folder, root, inventory, checks, cancel, listener, source=None) -> dict[str, tuple[CheckResult, Probe, int]]:
     end = (cancel.deadline or time.monotonic() + limits.SCAN_DEADLINE) - limits.FINALIZE_RESERVE
     done: dict[str, tuple[CheckResult, Probe, int]] = {}
     pool = ThreadPoolExecutor(len(checks), thread_name_prefix=str(folder))
     try:
         started = time.monotonic()
-        futures = {c.key: pool.submit(_one, c, folder, root, inventory, cancel, end, listener) for c in checks}
+        futures = {c.key: pool.submit(_one, c, folder, root, inventory, cancel, end, listener, source) for c in checks}
         for c in checks:
             try:
                 # A second of grace: the process is stopped at `end`, then its thread returns.
@@ -153,7 +153,7 @@ def wait_for_checks(folder: Path, seconds: float) -> bool:
 
 
 def _one(check: Check, folder: Path, root: Path, inventory: Inventory, cancel: process.Cancel,
-         end: float, listener: Listener) -> tuple[CheckResult, Probe, int]:
+         end: float, listener: Listener, source: tuple | None) -> tuple[CheckResult, Probe, int]:
     started = time.monotonic()
     probe = Probe(None)
     try:
@@ -171,7 +171,7 @@ def _one(check: Check, folder: Path, root: Path, inventory: Inventory, cancel: p
                 seconds = min(limits.CHECK_TIMEOUTS[check.key], max(0.0, end - time.monotonic()))
                 result = check.run(Context(
                     root, scratch, inventory, eligible, cancel.within(seconds),
-                    process.clean_env(scratch / "home"),
+                    process.clean_env(scratch / "home"), source,
                 ))
     except Exception as exc:
         # The message may quote source code, so only our own file names and lines are logged.

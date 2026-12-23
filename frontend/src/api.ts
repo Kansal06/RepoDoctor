@@ -105,6 +105,9 @@ export interface Details {
   advisories?: string[];
   fixed_versions?: string[];
   member?: string;
+  /** Only for a secret in an old version: which one, and where. */
+  commit?: string;
+  line?: number;
   files?: string[];
   sources?: string[];
   [key: string]: unknown;

@@ -13,7 +13,7 @@ const STAGES: Record<string, [title: string, about: string]> = {
 };
 const stageText = (scan: Scan) => STAGES[scan.stage ?? ""] ?? STAGES.resolving!;
 const ORDER = Object.keys(STAGES);
-const KEYS = ["gitleaks", "osv", "ruff", "eslint", "readme", "links"];
+const KEYS = ["gitleaks", "history", "osv", "ruff", "eslint", "pmd", "readme", "links"];
 
 type State = "done" | "later" | "found" | "miss" | "off" | "now" | "wait";
 type Outcome = [state: State, text: string];
@@ -44,7 +44,7 @@ function safetyOutcome(scan: Scan): Outcome {
   return scan.safety?.status === "passed" && !safetyGap(scan) ? ["done", "None found"] : ["miss", "Not fully checked"];
 }
 
-/** The eight things that happen, each with its state now. */
+/** The things that happen, each with its state now. */
 function nodesOf(scan: Scan): Node[] {
   const over = scan.state === "completed";
   const at = ORDER.indexOf(scan.stage ?? "");

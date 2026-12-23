@@ -28,7 +28,7 @@ export function Checks({ scan, steps }: { scan: Scan; steps: Step[] | null }) {
   );
 }
 
-const unit = (check: Check) => (check.key === "osv" ? "project" : "file");
+const unit = (check: Check) => ({ osv: "project", history: "version" }[check.key] ?? "file");
 const coverage = (c: Check) => (c.eligible && c.analysed !== null ? `${number(c.analysed)} of ${plural(c.eligible, unit(c))}` : "");
 
 function Card({ scan, check: c, steps }: { scan: Scan; check: Check; steps: Step[] | null }) {

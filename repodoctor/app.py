@@ -316,12 +316,13 @@ def _step(s: dict) -> dict:
 
 
 def _finding(f, scan) -> dict:
-    link = None
+    link, details = None, json.loads(f["details"])
     if f["path"] and f["link_ok"]:
-        link = github_url.blob_url(Target(scan["owner"], scan["name"]), scan["commit_sha"], f["path"],
-                                   f["start_line"], f["end_line"])
+        old = f["check_key"] == "history"  # the current version may not have this file
+        link = github_url.blob_url(Target(scan["owner"], scan["name"]), details["commit"] if old else scan["commit_sha"],
+                                   f["path"], details["line"] if old else f["start_line"], None if old else f["end_line"])
     hidden = ("scan_id", "severity_rank", "link_ok", "excerpt", "details", "detections")
     return {**{k: f[k] for k in f.keys() if k not in hidden}, "github_url": link,
             "why": rules.why(f["rule_id"], f["severity"]),
-            "excerpt": json.loads(f["excerpt"] or "null"), "details": json.loads(f["details"]),
+            "excerpt": json.loads(f["excerpt"] or "null"), "details": details,
             "detections": json.loads(f["detections"])}

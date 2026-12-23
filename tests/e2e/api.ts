@@ -12,6 +12,8 @@ const checkRows = [
   ['osv', 'Vulnerabilities', 'OSV-Scanner', '2.3.0', categories[2]],
   ['readme', 'README', 'built in', '4.0.0', categories[3]],
   ['links', 'Links', 'built in', '4.0.0', categories[3]],
+  ['pmd', 'Java code', 'PMD', '7.30.0', categories[0]],
+  ['history', 'Secrets in old versions', 'Gitleaks', '8.30.0', categories[1]],
 ] as const
 const checks = checkRows.map(([key, label, tool, tool_version, category]) => ({ key, label, tool, tool_version, category }))
 
@@ -207,7 +209,7 @@ export function scan({
     }),
     safety,
     severities: counts, fixable,
-    verdict: done ? verdict + (gaps ? ' 3 of 6 checks could not run and 1 was incomplete.' : '')
+    verdict: done ? verdict + (gaps ? ' 3 of 8 checks could not run and 1 was incomplete.' : '')
       + (!safety?.critical && safety?.controls.some(c => ['limit', 'unverified'].includes(c.status)) ? ' The safety check was incomplete.' : '') : null,
     app_version: version, ruleset_version: '1',
   }

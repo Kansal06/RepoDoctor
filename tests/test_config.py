@@ -119,6 +119,7 @@ def test_a_second_click_on_the_icon_only_opens_the_page(tmp_path, monkeypatch, c
 
 def test_only_the_clamav_from_the_installer_is_updated(tmp_path, monkeypatch, capsys):
     calls, code = [], 0
+    monkeypatch.setattr(main, "PROGRAMS", tmp_path)
     monkeypatch.setattr(main, "CLAMAV", tmp_path / "clamav")
     monkeypatch.setattr(main.process, "run", lambda argv, **_: calls.append(argv) or SimpleNamespace(exit_code=code))
     (tmp_path / "clamav").mkdir()

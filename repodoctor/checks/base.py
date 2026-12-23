@@ -22,10 +22,11 @@ class Context:
     eligible: Eligible  # what eligible() returned
     cancel: process.Cancel  # already limited to this check's timeout
     env: dict[str, str]  # clean environment; copy it to add variables
+    source: tuple | None = None  # (intake.Git, address, commit), only for the check that needs more than the files
 
 
 class Check(Protocol):
-    key: str  # ruff, eslint, gitleaks, osv, readme, links
+    key: str  # ruff, eslint, pmd, gitleaks, history, osv, readme, links
     category: str  # one of models.CATEGORIES
     label: str  # shown in the "What was checked" table
     tool: str  # display name, "built in" for our own

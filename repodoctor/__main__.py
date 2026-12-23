@@ -24,7 +24,8 @@ from .models import Tools
 from .worker import Worker
 
 ROOT = Path(__file__).resolve().parents[1]
-CLAMAV = ROOT / "programs" / "clamav"  # only if the user chose it in the installer
+PROGRAMS = ROOT / "programs"  # filled by the installer. ClamAV, Java and PMD only if the user chose them
+CLAMAV = PROGRAMS / "clamav"
 
 
 def find_tools() -> Tools:
@@ -47,7 +48,7 @@ def find_tools() -> Tools:
     node = find("node")
     return Tools(python=here, git=find("git"), node=node, ruff=ruff if ruff.exists() else find("ruff"),
                  gitleaks=find("gitleaks"), osv=find("osv-scanner"), clamscan=clamscan,
-                 npm=node and _npm(node), uv=find("uv"))
+                 npm=node and _npm(node), uv=find("uv"), java=_ours("java", "bin/java.exe"), pmd=_ours("pmd", "lib") and PROGRAMS / "pmd")
 
 
 def _npm(node: Path) -> Path | None:
@@ -60,10 +61,14 @@ def _npm(node: Path) -> Path | None:
     return home / "bin" / "npm-cli.js" if all(f"allow-{x}" in known for x in ("git", "remote", "file", "directory")) else None
 
 
+def _ours(folder: str, name: str) -> Path | None:
+    """A part of a program that the installer added. It writes the .ok file when everything is unpacked."""
+    path = PROGRAMS / folder / name
+    return path if path.exists() and (PROGRAMS / f"{folder}.ok").exists() else None
+
+
 def _our_clamav(name: str) -> Path | None:
-    """A program of the ClamAV that the installer added. It writes the .ok file when everything is unpacked."""
-    path = CLAMAV / name
-    return path if path.exists() and CLAMAV.with_name("clamav.ok").exists() else None
+    return _ours("clamav", name)
 
 
 def _update_signatures() -> None:

@@ -1,4 +1,4 @@
-"""Check resolved npm and Python packages against OSV."""
+"""Check resolved npm, Python and Java packages against OSV."""
 
 import hashlib
 import json
@@ -17,12 +17,15 @@ from . import base
 
 _JS = {"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock"}
 _PY = {"poetry.lock", "uv.lock", "pdm.lock", "pipfile.lock", "pylock.toml"}
-_MANIFESTS = {"package.json", "pyproject.toml", "pipfile", "setup.py", "setup.cfg"}
+_MAVEN = {"pom.xml", "gradle.lockfile"}
+_GRADLE = {"build.gradle", "build.gradle.kts"}
+_MANIFESTS = {"package.json", "pyproject.toml", "pipfile", "setup.py", "setup.cfg", *_GRADLE}
 _PNPM = "pnpm-workspace.yaml"
 _NOTES = [
     "Counts show projects by folder and ecosystem.",
     "Only package-lock.json, pnpm-lock.yaml, yarn.lock, bun.lock, poetry.lock, uv.lock, "
-    "pdm.lock, Pipfile.lock, pylock.toml, requirements*.txt and requirements/*.txt are supported.",
+    "pdm.lock, Pipfile.lock, pylock.toml, requirements*.txt, requirements/*.txt, pom.xml and gradle.lockfile are supported.",
+    "A pom.xml names only the packages that the project asks for itself, not the ones that those bring along.",
 ]
 _SENT = "Package names and versions were sent to osv.dev."
 _ERRORS = (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError)
@@ -32,7 +35,7 @@ type Project = tuple[str, str]
 def _wanted(path: str) -> bool:
     folder, _, name = path.lower().rpartition("/")
     return (
-        name in _JS or name in _PY or name in _MANIFESTS or name == _PNPM
+        name in _JS or name in _PY or name in _MAVEN or name in _MANIFESTS or name == _PNPM
         or name.endswith(".txt") and (name.startswith("requirements") or "requirements" in folder.split("/"))
     )
 
@@ -45,7 +48,8 @@ def _project(path: str) -> Project:
             if part.lower() == "requirements":
                 folder = "/".join(parts[:i])
                 break
-    return folder, "npm" if name.lower() in _JS | {"package.json", _PNPM} else "PyPI"
+    name = name.lower()
+    return folder, "npm" if name in _JS | {"package.json", _PNPM} else "Maven" if name in _MAVEN | _GRADLE else "PyPI"
 
 
 def _strings(values):
@@ -91,6 +95,10 @@ def _member(path: str, patterns: list[str]) -> bool:
     return included
 
 
+_GRADLE_PACKAGE = re.compile(
+    r"(?m)^\s*(?:\w*(?:implementation|compileOnly|runtimeOnly|annotationProcessor)|api|compile|testCompile|ksp|kapt)\b\s*[(\s\"']", re.I)
+
+
 def _manifest(name: str, text: str) -> tuple[bool, list[str], set[str]]:
     """Whether it declares dependencies, its workspace members, and the direct names a pin list must contain."""
     if name == "package.json":
@@ -103,6 +111,8 @@ def _manifest(name: str, text: str) -> tuple[bool, list[str], set[str]]:
             if not isinstance(data.get(key, {}), dict):
                 raise ValueError
         return any(data.get(k) for k in (*keys, "bundledDependencies", "bundleDependencies")), _strings(members), set()
+    if name in _GRADLE:
+        return bool(_GRADLE_PACKAGE.search(text)), [], set()
     if name.startswith("setup."):
         text = "\n".join(line.partition("#")[0] for line in text.splitlines())
         text = re.sub(r"\b\w+_require[s]?\s*=\s*(?:\[\s*\]|\(\s*\)|\{\s*\})", "", text)
@@ -167,6 +177,10 @@ def _requirements(text: str, path: str, known: set[str]):
 
 
 def _empty(name: str, text: str) -> bool:
+    if name == "pom.xml":
+        return "<dependency>" not in text
+    if name == "gradle.lockfile":
+        return not re.search(r"(?m)^[^#=\s]+:", text)
     if name == "bun.lock":
         # Bun allows trailing commas. Leave extraction to the scanner.
         return bool(re.search(r'"packages"\s*:\s*\{\s*\}', text))
@@ -281,6 +295,8 @@ def _inputs(ctx: base.Context) -> _Inputs:
                     inputs.empty.add(path)
                 else:
                     inputs.local[path] = _local(name, text)
+                    if name == "pom.xml":  # nobody has looked at what those packages need
+                        inputs.gaps.add(project)
                     # OSV-Scanner drops these without a word.
                     if name == "pipfile.lock" and _unversioned(text):
                         inputs.gaps.add(project)

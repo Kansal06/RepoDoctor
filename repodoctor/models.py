@@ -122,7 +122,7 @@ class RawFinding:
     is_secret: bool = False  # the flagged lines hold a secret: withhold them everywhere
     own_words: bool = False  # the message is ours and quotes only names and numbers, so it is never withheld
     better: str | None = None  # links only: the right target. Never stored, like the target itself
-    # secrets only: the text to withhold wherever it appears. Never stored, never shown in a repr.
+    # secrets only, also old ones: the text to withhold wherever it appears. Never stored, never shown in a repr.
     values: tuple[str, ...] = field(default=(), repr=False)
 
 
@@ -184,3 +184,5 @@ class Tools:
     clamscan: Path | None = None  # optional: without it, known malware is reported as not verified
     npm: Path | None = None  # npm-cli.js. Optional, like uv: only the Fix button uses them
     uv: Path | None = None
+    java: Path | None = None  # java.exe and the folder of PMD. Optional: the installer asks
+    pmd: Path | None = None

@@ -45,7 +45,7 @@ class Repo:
         entries = sorted(entries, key=lambda e: e[1] + (b"/" if e[0] == "40000" else b""))
         return self.object("tree", b"".join(m.encode() + b" " + n + b"\0" + bytes.fromhex(o) for m, n, o in entries))
 
-    def commit(self, files: dict, branch: str = "main") -> str:
+    def commit(self, files: dict, branch: str = "main", parent: str | None = None) -> str:
         """files: path (str or bytes) -> content (str or bytes) or (mode, content or object id)"""
         root: dict = {}
         for path, value in files.items():
@@ -63,11 +63,12 @@ class Repo:
                 ("40000", name, build(v)) if isinstance(v, dict) else (v[0], name, v[1]) for name, v in node.items()
             ])
 
-        return self.commit_tree(build(root), branch)
+        return self.commit_tree(build(root), branch, parent)
 
-    def commit_tree(self, tree: str, branch: str = "main") -> str:
+    def commit_tree(self, tree: str, branch: str = "main", parent: str | None = None) -> str:
         who = "Test <test@example.invalid> 1700000000 +0000"
-        sha = self.object("commit", f"tree {tree}\nauthor {who}\ncommitter {who}\n\ntest\n".encode())
+        before = f"parent {parent}\n" if parent else ""
+        sha = self.object("commit", f"tree {tree}\n{before}author {who}\ncommitter {who}\n\ntest\n".encode())
         ref = self.path / "refs" / "heads" / branch
         ref.parent.mkdir(parents=True, exist_ok=True)
         ref.write_text(sha + "\n")

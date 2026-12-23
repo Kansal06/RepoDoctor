@@ -101,7 +101,7 @@ def test_credentials_in_an_address(text, expected):
     ("private-key", "\r\n".join(PEM), PEM[1]),
 ])
 def test_value_is_taken_out_of_the_match(rule, match, value):
-    values = gitleaks._values(rule, match)
+    values = gitleaks.values(rule, match)
     assert value in values
     assert not {"Authorization", "//api.example.com/v1", "api_key"} & set(values)
 
