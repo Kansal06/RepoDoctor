@@ -10,13 +10,18 @@ export function Problems({ scan }: { scan: Scan }) {
   return Object.values(scan.severities).some(Boolean) ? <All key={scan.id} scan={scan} /> : null;
 }
 
-function All({ scan }: { scan: Scan }) {
-  const query = useQuery();
+/** What the address asks for. */
+function asks(query: URLSearchParams) {
   const severity = query.get("severity") ?? "";
   const check = query.get("check") ?? "";
   const category = check ? "" : query.get("category") ?? "";
   const asked = query.get("page") ?? "";
   const page = /^[1-9]\d{0,4}$/.test(asked) ? Number(asked) : 1;
+  return { severity, check, category, asked, page };
+}
+
+function All({ scan }: { scan: Scan }) {
+  const { severity, check, category, asked, page } = asks(useQuery());
   const [typed, setTyped] = useState("");
   const [q, setQ] = useState("");
   const section = useRef<HTMLElement>(null);
@@ -56,11 +61,7 @@ function All({ scan }: { scan: Scan }) {
     ["", "All", Object.values(counts).reduce((sum, n) => sum + n, 0)],
     ...SEVERITIES.filter((s) => counts[s]).map((s): [Severity, string, number] => [s, SEVERITY[s].label, counts[s]!]),
   ];
-  const areas = [...new Set([...(scan.safety ? ["Security"] : []), ...scan.checks.map((c) => c.category)])];
-  const checks = [...(scan.safety ? ["safety"] : []), ...scan.checks.map((c) => c.key)];
   const narrowed = !!(check || category || typed);
-  // The items on the screen may still be those of the page before.
-  const from = Number(new URLSearchParams(answer?.path.split("?")[1]).get("offset"));
 
   return (
     <section ref={section} className="card" id="problems" tabIndex={-1} aria-labelledby="problems-title">
@@ -91,44 +92,69 @@ function All({ scan }: { scan: Scan }) {
             onChange={(e) => search(e.target.value)}
           />
         </div>
-        <select
-          className="field"
-          aria-label="Where"
-          value={check ? `check ${check}` : category && `category ${category}`}
-          onChange={(e) => {
-            const [, kind, value] = e.target.value.match(/^(\w+) (.+)$/) ?? [];
-            set({ check: null, category: null, ...(kind && { [kind]: value }) });
-          }}
-        >
-          <option value="">Everywhere</option>
-          {areas.map((a) => <option key={a} value={`category ${a}`}>{AREAS[a]?.name ?? a}</option>)}
-          <optgroup label="One check">
-            {checks.map((c) => <option key={c} value={`check ${c}`}>{checkName(c)}</option>)}
-          </optgroup>
-        </select>
+        <Where scan={scan} check={check} category={category} onChange={(kind, value) => set({ check: null, category: null, ...(kind && { [kind]: value }) })} />
       </div>
-      {data && data.stored_total < data.detected_total && (
+      <p role="status" className="sr">{data && filters.length > 0 && `${number(count)} found`}</p>
+      <Results answer={answer} path={path} page={page} onTurn={turn} />
+    </section>
+  );
+}
+
+function Where({ scan, check, category, onChange }: {
+  scan: Scan; check: string; category: string; onChange: (kind?: string, value?: string) => void;
+}) {
+  const areas = [...new Set([...(scan.safety ? ["Security"] : []), ...scan.checks.map((c) => c.category)])];
+  const checks = [...(scan.safety ? ["safety"] : []), ...scan.checks.map((c) => c.key)];
+  return (
+    <select
+      className="field"
+      aria-label="Where"
+      value={check ? `check ${check}` : category && `category ${category}`}
+      onChange={(e) => {
+        const [, kind, value] = e.target.value.match(/^(\w+) (.+)$/) ?? [];
+        onChange(kind, value);
+      }}
+    >
+      <option value="">Everywhere</option>
+      {areas.map((a) => <option key={a} value={`category ${a}`}>{AREAS[a]?.name ?? a}</option>)}
+      <optgroup label="One check">
+        {checks.map((c) => <option key={c} value={`check ${c}`}>{checkName(c)}</option>)}
+      </optgroup>
+    </select>
+  );
+}
+
+function Results({ answer, path, page, onTurn }: {
+  answer: ReturnType<typeof useLoad<Findings>>; path: string; page: number; onTurn: (to: number) => void;
+}) {
+  const open = useQuery().get("finding");
+  if (!answer) return <p className="none soft">Loading</p>;
+  const { data } = answer;
+  if (!data) return <p role="alert" className="none error"><Icon name="warn" className="s" />{answer.error}</p>;
+  const count = data.filtered_total, shown = data.items.length;
+  // The items on the screen may still be those of the page before.
+  const from = Number(new URLSearchParams(answer.path.split("?")[1]).get("offset"));
+  return (
+    <>
+      {data.stored_total < data.detected_total && (
         <p className="small">
           Showing {number(data.stored_total)} of {number(data.detected_total)} problems. Search covers these {number(data.stored_total)}.
         </p>
       )}
-      <p role="status" className="sr">{data && filters.length > 0 && `${number(count)} found`}</p>
-      {!answer && <p className="none soft">Loading</p>}
-      {answer?.error && <p role="alert" className="none error"><Icon name="warn" className="s" />{answer.error}</p>}
-      {data && count === 0 && <p className="none">Nothing matches. Try another word or select Clear.</p>}
-      {data && data.items.length > 0 && (
+      {count === 0 && <p className="none">Nothing matches. Try another word or select Clear.</p>}
+      {shown > 0 && (
         <ul className="items" aria-busy={answer.path !== path}>
-          {data.items.map((f) => <Row key={f.id} finding={f} open={query.get("finding") === String(f.id)} />)}
+          {data.items.map((f) => <Row key={f.id} finding={f} open={open === String(f.id)} />)}
         </ul>
       )}
-      {data && data.items.length > 0 && count > PAGE && (
+      {shown > 0 && count > PAGE && (
         <div className="pager">
-          <button type="button" className="btn" disabled={page === 1} onClick={() => turn(page - 1)}>Previous</button>
-          <span className="soft small num">{number(from + 1)} to {number(from + data.items.length)} of {number(count)}</span>
-          <button type="button" className="btn" disabled={page * PAGE >= count} onClick={() => turn(page + 1)}>Next</button>
+          <button type="button" className="btn" disabled={page === 1} onClick={() => onTurn(page - 1)}>Previous</button>
+          <span className="soft small num">{number(from + 1)} to {number(from + shown)} of {number(count)}</span>
+          <button type="button" className="btn" disabled={page * PAGE >= count} onClick={() => onTurn(page + 1)}>Next</button>
         </div>
       )}
-    </section>
+    </>
   );
 }
 

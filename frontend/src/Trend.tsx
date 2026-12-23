@@ -31,6 +31,13 @@ export function Trend({ scan }: { scan: Scan }) {
   return <History key={scan.id} id={scan.id} />;
 }
 
+function Note({ result, last, before, view }: { result: Point[] | string | null; last?: Point; before?: Point; view: View }) {
+  if (typeof result === "string") return <p role="alert" className="error">{result}</p>;
+  if (!result) return <p className="soft small">Loading…</p>;
+  if (!last || !before) return <p className="soft small">This is the first scan.</p>;
+  return <p className="soft small" style={last.gap || before.gap ? { color: "var(--medium-t)" } : undefined}>{comparison(last, before, view)}</p>;
+}
+
 function History({ id }: { id: number }) {
   const [result, setResult] = useState<Point[] | string | null>(null);
   const [wanted, setWanted] = useState<View>("score");
@@ -47,15 +54,11 @@ function History({ id }: { id: number }) {
   const both = scored.length > 1, view = both ? wanted : "problems";
   const data = view === "score" ? scored : points;
   const last = data.at(-1), before = data.at(-2);
-  const gap = before && (before.gap || last?.gap);
   return (
     <section className="card trend" style={{ minHeight: 342 }} aria-busy={result === null}>
       <div className="head"><div>
         <h2>{view === "score" ? "Score" : "Problems"} over time</h2>
-        {typeof result === "string" ? <p role="alert" className="error">{result}</p> :
-          <p className="soft small" style={gap ? { color: "var(--medium-t)" } : undefined}>
-            {result === null ? "Loading…" : before && last ? comparison(last, before, view) : "This is the first scan."}
-          </p>}
+        <Note result={result} last={last} before={before} view={view} />
       </div>
         {both && <div className="theme" role="group" aria-label="Show">
           {(["score", "problems"] as const).map((v) => (

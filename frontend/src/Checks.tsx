@@ -34,7 +34,6 @@ const coverage = (c: Check) => (c.eligible && c.analysed !== null ? `${number(c.
 function Card({ scan, check: c, steps }: { scan: Scan; check: Check; steps: Step[] | null }) {
   const about = CHECKS[c.key] ?? { name: c.label, icon: "file", about: "" };
   const off = c.status === "not_applicable", gap = GAPS[c.status], count = c.finding_count ?? 0;
-  const worst = steps?.find((s) => s.check === c.key)?.severity; // the steps come worst first
   return (
     <div className="check">
       <div className="row">
@@ -47,17 +46,26 @@ function Card({ scan, check: c, steps }: { scan: Scan; check: Check; steps: Step
         </div>
       </div>
       <div className="row wrap state">
-        {off && <Pill tone="none" icon="minus">Not needed here</Pill>}
-        {gap && <Pill tone="medium" icon="warn">{gap}</Pill>}
-        {count > 0 && (
-          <Link to={{ scan: scan.id, check: c.key }} className={`pill stretch t-${worst ? SEVERITY[worst].tone : "low"}`} onGo={() => show("problems")}>
-            {plural(count, "problem")}<Icon name="right" />
-          </Link>
-        )}
-        {!off && !gap && !count && (c.status === "passed"
-          ? <Pill tone="good" icon="check">No problems</Pill> : <Pill tone="medium" icon="warn">Not checked</Pill>)}
+        <State scan={scan} check={c} steps={steps} />
       </div>
     </div>
+  );
+}
+
+function State({ scan, check: c, steps }: { scan: Scan; check: Check; steps: Step[] | null }) {
+  const gap = GAPS[c.status], count = c.finding_count ?? 0;
+  const worst = steps?.find((s) => s.check === c.key)?.severity; // the steps come worst first
+  if (c.status === "not_applicable") return <Pill tone="none" icon="minus">Not needed here</Pill>;
+  if (!gap && !count) return c.status === "passed" ? <Pill tone="good" icon="check">No problems</Pill> : <Pill tone="medium" icon="warn">Not checked</Pill>;
+  return (
+    <>
+      {gap && <Pill tone="medium" icon="warn">{gap}</Pill>}
+      {count > 0 && (
+        <Link to={{ scan: scan.id, check: c.key }} className={`pill stretch t-${worst ? SEVERITY[worst].tone : "low"}`} onGo={() => show("problems")}>
+          {plural(count, "problem")}<Icon name="right" />
+        </Link>
+      )}
+    </>
   );
 }
 

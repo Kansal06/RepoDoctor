@@ -6,6 +6,31 @@ import { Icon, Link, Pill, SeverityPills, total } from "./ui";
 
 const FIRST = 4, PRINTED = 20;
 
+/** `printed`: only on paper, until all steps are shown. */
+function Row({ step, n, printed }: { step: Step; n: number; printed: boolean }) {
+  const { title, sub } = describe(step);
+  return (
+    <li className={printed ? "paper" : ""}>
+      <Link to={withQuery({ step: step.key, finding: null })}>
+        <span className="step">{n}</span>
+        <div className="grow">
+          <h3 className="any">{title}</h3>
+          <p className="soft small any">{sub}</p>
+          <SeverityPills counts={step.counts}>{step.fixable && <Pill tone="good" icon="wrench">Easy fix</Pill>}</SeverityPills>
+        </div>
+        <span className="btn"><span>How to fix</span><Icon name="right" /></span>
+      </Link>
+    </li>
+  );
+}
+
+function summary(sum: number, steps: Step[] | null, count: number, covered: number) {
+  const more = steps && covered < sum ? ` ${number(sum - covered)} more were too many to keep.` : "";
+  if (!sum) return `No problems found in what was checked.${more}`;
+  if (!steps) return "Loading";
+  return `${plural(covered, "problem")} in ${plural(count, "step")}.${count > 1 ? " The most serious come first." : ""}${more}`;
+}
+
 /** `covered` is the number of problems in all steps. A check can find more than the server keeps. */
 export function Steps({ scan, steps, count, covered, error }: {
   scan: Scan; steps: Step[] | null; count: number; covered: number; error: string | null;
@@ -18,30 +43,13 @@ export function Steps({ scan, steps, count, covered, error }: {
         <div>
           <h2 id="fix-title">{sum ? "Fix these first" : "Nothing found to fix"}</h2>
           <p className="soft small">
-            {!sum ? "No problems found in what was checked."
-              : steps ? `${plural(covered, "problem")} in ${plural(count, "step")}.${count > 1 ? " The most serious come first." : ""}` : "Loading"}
-            {steps && covered < sum && ` ${number(sum - covered)} more were too many to keep.`}
+            {summary(sum, steps, count, covered)}
           </p>
         </div>
       </div>
       {error && <p role="alert" className="error"><Icon name="warn" className="s" />{error}</p>}
       {!!steps?.length && <ol className="fix">
-        {steps.slice(0, all ? undefined : PRINTED).map((step, i) => {
-          const { title, sub } = describe(step);
-          return (
-            <li key={step.key} className={all || i < FIRST ? "" : "paper"}>
-              <Link to={withQuery({ step: step.key, finding: null })}>
-                <span className="step">{i + 1}</span>
-                <div className="grow">
-                  <h3 className="any">{title}</h3>
-                  <p className="soft small any">{sub}</p>
-                  <SeverityPills counts={step.counts}>{step.fixable && <Pill tone="good" icon="wrench">Easy fix</Pill>}</SeverityPills>
-                </div>
-                <span className="btn"><span>How to fix</span><Icon name="right" /></span>
-              </Link>
-            </li>
-          );
-        })}
+        {steps.slice(0, all ? undefined : PRINTED).map((step, i) => <Row key={step.key} step={step} n={i + 1} printed={!all && i >= FIRST} />)}
       </ol>}
       {!all && count > PRINTED && <p className="paper soft small">{plural(count - PRINTED, "more step")} in RepoDoctor.</p>}
       {steps && steps.length > FIRST && (

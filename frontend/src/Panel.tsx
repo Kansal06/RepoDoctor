@@ -201,6 +201,56 @@ export function Out({ url, className, children }: { url: string | null; classNam
   return safe && <a className={className} href={safe} target="_blank" rel="noreferrer">{children}<Icon name="out" /></a>;
 }
 
+function factsOf(f: Finding, scan: Scan): [string, string | null | undefined][] {
+  const { advisories } = f.details;
+  const files = f.details.files ?? f.details.sources;
+  const found = f.detections[0];
+  return [
+    ["Message", f.message],
+    ["Advisories", advisories?.join(", ")],
+    ["Files", files && files.length > 1 ? files.join(", ") : null],
+    ["Found by", found && [found.tool, found.version].filter(Boolean).join(" ")],
+    ["Rule", f.rule_id.split(":").pop()],
+    ["Confidence", f.confidence.charAt(0).toUpperCase() + f.confidence.slice(1)],
+    ["Commit", (f.details.commit ?? scan.commit)?.slice(0, 7)],
+  ];
+}
+
+function Code({ finding }: { finding: Finding }) {
+  if (!finding.excerpt) return finding.excerpt_reason && <p className="soft small">{finding.excerpt_reason}</p>;
+  return (
+    // Focusable, so that keyboard users can scroll it sideways.
+    <div className="code mono" data-testid="excerpt" role="region" aria-label="The code" tabIndex={0}>
+      <table role="presentation">
+        <tbody>
+          {finding.excerpt.map((line) => <tr key={line.n} className={line.f ? "f" : ""}><td>{line.n}</td><td>{line.t}</td></tr>)}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Advice({ finding: f }: { finding: Finding }) {
+  if (f.severity === "info") return <div><h3>What this means</h3><p>{f.why}</p><p>{f.remediation}</p></div>;
+  const fixed = f.details.fixed_versions;
+  return (
+    <>
+      <Fix>
+        <p>{f.remediation}</p>
+        {!!fixed?.length && <p className="small">Fixed in {fixed.join(", ")}</p>}
+      </Fix>
+      <Why text={f.why} />
+    </>
+  );
+}
+
+const Links = ({ finding: f }: { finding: Finding }) => (web(f.github_url) || web(f.help_url)) && (
+  <div className="row wrap">
+    <Out url={f.github_url} className="btn">Open on GitHub</Out>
+    <Out url={f.help_url} className="btn plain">{f.check_key === "osv" ? "Read the advisory" : "Read more"}</Out>
+  </div>
+);
+
 function FindingPanel({ scan, id, back }: { scan: Scan; id: string; back: boolean }) {
   const answer = useLoad<Findings>(`/api/scans/${scan.id}/findings?limit=1&id=${encodeURIComponent(id)}`);
   const f = answer?.data?.items[0];
@@ -214,55 +264,19 @@ function FindingPanel({ scan, id, back }: { scan: Scan; id: string; back: boolea
   if (!f) return <Frame left={button} title="Loading" />;
 
   const [title, sub] = words(f);
-  const { advisories, fixed_versions: fixed } = f.details;
-  const files = f.details.files ?? f.details.sources;
-  const found = f.detections[0];
-  const facts: [string, string | null | undefined][] = [
-    ["Message", f.message],
-    ["Advisories", advisories?.join(", ")],
-    ["Files", files && files.length > 1 ? files.join(", ") : null],
-    ["Found by", found && [found.tool, found.version].filter(Boolean).join(" ")],
-    ["Rule", f.rule_id.split(":").pop()],
-    ["Confidence", f.confidence.charAt(0).toUpperCase() + f.confidence.slice(1)],
-    ["Commit", (f.details.commit ?? scan.commit)?.slice(0, 7)],
-  ];
   return (
     <Frame left={<>{button}<SeverityPill severity={f.severity} /></>} title={title} sub={sub}>
-      {f.severity === "info" ? (
-        <div><h3>What this means</h3><p>{f.why}</p><p>{f.remediation}</p></div>
-      ) : (
-        <>
-          <Fix>
-            <p>{f.remediation}</p>
-            {!!fixed?.length && <p className="small">Fixed in {fixed.join(", ")}</p>}
-          </Fix>
-          <Why text={f.why} />
-        </>
-      )}
+      <Advice finding={f} />
       <div>
         <h3>Where it is</h3>
         <p className="mono">{place(f)}</p>
-        {f.excerpt ? (
-          // Focusable, so that keyboard users can scroll it sideways.
-          <div className="code mono" data-testid="excerpt" role="region" aria-label="The code" tabIndex={0}>
-            <table role="presentation">
-              <tbody>
-                {f.excerpt.map((line) => <tr key={line.n} className={line.f ? "f" : ""}><td>{line.n}</td><td>{line.t}</td></tr>)}
-              </tbody>
-            </table>
-          </div>
-        ) : f.excerpt_reason && <p className="soft small">{f.excerpt_reason}</p>}
+        <Code finding={f} />
       </div>
-      {(web(f.github_url) || web(f.help_url)) && (
-        <div className="row wrap">
-          <Out url={f.github_url} className="btn">Open on GitHub</Out>
-          <Out url={f.help_url} className="btn plain">{f.check_key === "osv" ? "Read the advisory" : "Read more"}</Out>
-        </div>
-      )}
+      <Links finding={f} />
       <div>
         <h3>Technical details</h3>
         <dl className="tech">
-          {facts.map(([name, value]) => value && [<dt key={name}>{name}</dt>, <dd key={`${name} value`}>{value}</dd>])}
+          {factsOf(f, scan).map(([name, value]) => value && [<dt key={name}>{name}</dt>, <dd key={`${name} value`}>{value}</dd>])}
         </dl>
       </div>
     </Frame>

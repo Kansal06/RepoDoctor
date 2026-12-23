@@ -108,6 +108,13 @@ function line(i: number, count: number, left: boolean) {
   return left ? `M0 ${y}C28 ${y} 22 50 50 50` : `M100 ${y}C72 ${y} 78 50 50 50`;
 }
 
+function Badge({ scan, offline }: { scan: Scan; offline: boolean }) {
+  if (scan.state === "completed") return <Pill tone="low" icon="docs">Finished</Pill>;
+  if (offline) return <Pill tone="medium" icon="warn">No connection</Pill>;
+  if (scan.state === "queued") return <Pill tone="none" icon="clock">Waiting</Pill>;
+  return <span className="pill t-low"><i className="beat" />Scanning live</span>;
+}
+
 export function Live({ scan, offline, error, onCancel, onOpen }: {
   scan: Scan;
   offline: boolean;
@@ -123,9 +130,6 @@ export function Live({ scan, offline, error, onCancel, onOpen }: {
   const half = Math.ceil(nodes.length / 2);
   const left = nodes.slice(0, half), right = nodes.slice(half);
   const sum = over ? total(scan.severities) : scan.checks.reduce((n, c) => n + (c.finding_count ?? 0), 0);
-  const finished = nodes.filter((n) => n.state !== "now" && n.state !== "wait").length;
-  const missed = missedOf(scan, nodes).length;
-  const stopping = active && scan.cancel_requested;
   return (
     <div className="inner">
       {/* Only the stage: the checks change too often to read them all out. */}
@@ -137,10 +141,7 @@ export function Live({ scan, offline, error, onCancel, onOpen }: {
       <section className={`card scan ${over ? "over" : ""}`}>
         <div className="scantop">
           <div className="grow">
-            {over ? <Pill tone="low" icon="docs">Finished</Pill>
-              : offline ? <Pill tone="medium" icon="warn">No connection</Pill>
-              : scan.state === "queued" ? <Pill tone="none" icon="clock">Waiting</Pill>
-              : <span className="pill t-low"><i className="beat" />Scanning live</span>}
+            <Badge scan={scan} offline={offline} />
             <h1>{title}</h1>
             <p className="soft">{about}</p>
           </div>
@@ -171,21 +172,31 @@ export function Live({ scan, offline, error, onCancel, onOpen }: {
           </div>
           <Nodes nodes={right} side="right" />
         </div>
-        <div className="scanend">
-          <div className="grow">
-            <div className="pieces" aria-hidden>{nodes.map((n) => <i key={n.key} className={n.state} />)}</div>
-            <p className="soft small num">
-              {finished - missed} of {nodes.length} steps done{missed > 0 && `, ${missed} not fully`}
-            </p>
-          </div>
-          {/* One element for both, so the focus stays when Cancel becomes "See the report". */}
-          {(active || over) && (
-            <button type="button" className={`btn ${over ? "main" : ""}`} disabled={stopping} onClick={over ? onOpen : onCancel}>
-              {over ? <>See the report<Icon name="arrow" /></> : <><Icon name="close" />{stopping ? "Stopping" : "Cancel"}</>}
-            </button>
-          )}
-        </div>
+        <End scan={scan} nodes={nodes} onCancel={onCancel} onOpen={onOpen} />
       </section>
+    </div>
+  );
+}
+
+function End({ scan, nodes, onCancel, onOpen }: { scan: Scan; nodes: ReturnType<typeof nodesOf>; onCancel: () => void; onOpen: () => void }) {
+  const active = isActive(scan.state), over = scan.state === "completed";
+  const finished = nodes.filter((n) => n.state !== "now" && n.state !== "wait").length;
+  const missed = missedOf(scan, nodes).length;
+  const stopping = active && scan.cancel_requested;
+  return (
+    <div className="scanend">
+      <div className="grow">
+        <div className="pieces" aria-hidden>{nodes.map((n) => <i key={n.key} className={n.state} />)}</div>
+        <p className="soft small num">
+          {finished - missed} of {nodes.length} steps done{missed > 0 && `, ${missed} not fully`}
+        </p>
+      </div>
+      {/* One element for both, so the focus stays when Cancel becomes "See the report". */}
+      {(active || over) && (
+        <button type="button" className={`btn ${over ? "main" : ""}`} disabled={stopping} onClick={over ? onOpen : onCancel}>
+          {over ? <>See the report<Icon name="arrow" /></> : <><Icon name="close" />{stopping ? "Stopping" : "Cancel"}</>}
+        </button>
+      )}
     </div>
   );
 }
