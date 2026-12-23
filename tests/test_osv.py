@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from repodoctor import limits, process
+from repodoctor.__main__ import find_tools
 from repodoctor.checks import base, osv
 from repodoctor.models import FileEntry, Inventory, Status, Tools
 
@@ -107,7 +108,7 @@ def test_merge_sources_and_aliases(tmp_path):
 
 @pytest.mark.parametrize(("name", "text"), [
     ("package.json", _JS), ("Pipfile", '[dev-packages]\nrequests="*"'),
-    ("build.gradle", "dependencies {\n    implementation 'org.yaml:snakeyaml:1.26'\n}"), ("build.gradle.kts", 'dependencies {\n  testImplementation(libs.junit)\n}'),
+    ("build.gradle", "dependencies {\n    implementation 'org.yaml:snakeyaml:1.26'\n}"), ("build.gradle", "dependencies { implementation 'a:b:1' }"), ("build.gradle.kts", 'dependencies {\n  testImplementation(libs.junit)\n}'),
     ("setup.py", "setup(install_requires=['requests'])"), ("setup.cfg", "[options]\ninstall_requires=requests"),
     ("pyproject.toml", _PY), ("pyproject.toml", '[tool.poetry.dependencies]\nrequests="*"'),
     ("pyproject.toml", '[dependency-groups]\ntest=["pytest"]'),
@@ -115,6 +116,11 @@ def test_merge_sources_and_aliases(tmp_path):
 def test_unlocked(tmp_path, name, text):
     report = _CHECK.run(context(tmp_path, {name: text}))
     assert (report.status, report.reason_code) == (Status.unavailable, "no_resolved_versions")
+
+
+def test_a_pom_with_packages_is_never_empty():
+    assert not osv._empty("pom.xml", "<project><dependency >") and not osv._empty("pom.xml", "<m:dependency>")
+    assert osv._empty("pom.xml", "<project><dependencyManagement/><dependencies/></project>")
 
 
 def test_empty_and_exit_128(tmp_path):
@@ -253,8 +259,8 @@ def test_cancel_before_reading(tmp_path):
 
 @pytest.mark.real
 def test_real_scanner(tmp_path):
-    exe = Path.home() / "scoop/apps/osv-scanner/current/osv-scanner.exe"
-    if not exe.is_file():
+    exe = find_tools().osv
+    if not exe:
         pytest.skip("OSV-Scanner is not installed.")
     check = osv.OsvCheck(Tools(Path(sys.executable), None, None, None, None, exe))
     ctx = context(tmp_path, {
@@ -271,8 +277,8 @@ def test_real_scanner(tmp_path):
 
 
 def test_real_scanner_with_java(tmp_path):
-    exe = Path.home() / "scoop/apps/osv-scanner/current/osv-scanner.exe"
-    if not exe.is_file():
+    exe = find_tools().osv
+    if not exe:
         pytest.skip("OSV-Scanner is not installed.")
     asks = "<dependencies><dependency><groupId>org.yaml</groupId><artifactId>snakeyaml</artifactId>%s</dependency></dependencies>"
     pom = "<project><modelVersion>4.0.0</modelVersion><groupId>x</groupId><artifactId>%s</artifactId><version>1</version>%s</project>"

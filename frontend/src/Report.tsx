@@ -45,30 +45,40 @@ export function Report({ scan, problem, sending, onScan }: Props) {
   );
 }
 
+function Mark({ points }: { points: number }) {
+  const { tone, icon, word } = band(points);
+  return <p className="mark"><Pill tone={tone} icon={icon}>{word}</Pill></p>;
+}
+
+function Face({ bad, nothing }: { bad: boolean; nothing: boolean }) {
+  if (bad) return <Tile icon="alert" tone="critical" size="big" />;
+  return nothing ? <Tile icon="warn" tone="medium" size="big" /> : <Tile icon="folder" size="big" />;
+}
+
 function Hero({ scan, score, sending, onScan, onDelete }: {
   scan: Scan; score: Parameters<typeof advice>[0] | null; sending: boolean; onScan: () => void; onDelete: () => void;
 }) {
-  const done = scan.state === "completed", nothing = done && !!nothingChecked(scan);
-  const { title, text, bad } = summary(scan);
-  const first = score && advice(score);
+  const done = scan.state === "completed", nothing = done && !!nothingChecked(scan), full = done && !nothing;
+  const { bad, ...words } = summary(scan);
+  const { title, text } = (score && advice(score)) ?? words;
   return (
-    <section className={`card hero ${bad ? "bad" : ""} ${done && !nothing ? "" : "ended"}`}>
+    <section className={`card hero ${bad ? "bad" : ""} ${full ? "" : "ended"}`}>
       <div>
         <div className="who">
-          {bad ? <Tile icon="alert" tone="critical" size="big" /> : nothing ? <Tile icon="warn" tone="medium" size="big" /> : <Tile icon="folder" size="big" />}
+          <Face bad={bad} nothing={nothing} />
           <div className="grow">
             <b className="any">{scan.repository.owner}/{scan.repository.name}</b>
             <About scan={scan} />
           </div>
         </div>
-        {score && <p className="mark"><Pill tone={band(score.total).tone} icon={band(score.total).icon}>{band(score.total).word}</Pill></p>}
-        <h1 id="title" tabIndex={-1}>{first?.title ?? title}</h1>
-        <p role={scan.state === "failed" ? "alert" : undefined} className="say">{first?.text ?? text}</p>
+        {score && <Mark points={score.total} />}
+        <h1 id="title" tabIndex={-1}>{title}</h1>
+        <p role={scan.state === "failed" ? "alert" : undefined} className="say">{text}</p>
         {!score && !bad && !nothing && <p className="soft">{noScore(scan)}</p>}
         {done && <Origin scan={scan} />}
         <Buttons scan={scan} sending={sending} onScan={onScan} onDelete={onDelete} />
       </div>
-      {score ? <Ring scan={scan} score={score} /> : done && !nothing && <Donut scan={scan} />}
+      {score ? <Ring scan={scan} score={score} /> : full && <Donut scan={scan} />}
     </section>
   );
 }

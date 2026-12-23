@@ -82,13 +82,13 @@ if (-not $Quiet) {
     Write-Host "  $To"
     Write-Host "  It also makes an icon on your desktop and in the Start menu. Nothing else is changed."
     if ((Read-Host "`n  Type y and press Enter to start") -ne 'y') { Stop-Setup 'Nothing was installed.' }
-    if (-not (Test-Path -LiteralPath "$To\programs\clamav.ok")) {
+    if (-not $VirusScanner -and -not (Test-Path -LiteralPath "$To\programs\clamav.ok")) {
         Write-Host "`n  Do you also want ClamAV, a free virus scanner? It looks for known viruses in a project."
         Write-Host '  It downloads 340 MB more and needs 260 MB more in the folder and 1.3 GB of free memory.'
         Write-Host '  Each check of a project then takes about 20 seconds longer.'
         $VirusScanner = (Read-Host "`n  Type y and press Enter to add it. Press only Enter to leave it out") -eq 'y'
     }
-    if (-not (Test-Path -LiteralPath "$To\programs\pmd.ok")) {
+    if (-not $JavaCheck -and -not (Test-Path -LiteralPath "$To\programs\pmd.ok")) {
         Write-Host "`n  Do you want to check Java code? It downloads 194 MB more and needs 330 MB more in the folder."
         $JavaCheck = (Read-Host "`n  Type y and press Enter to add it. Press only Enter to leave it out") -eq 'y'
     }

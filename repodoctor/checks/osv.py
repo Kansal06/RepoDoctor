@@ -96,7 +96,7 @@ def _member(path: str, patterns: list[str]) -> bool:
 
 
 _GRADLE_PACKAGE = re.compile(
-    r"(?m)^\s*(?:\w*(?:implementation|compileOnly|runtimeOnly|annotationProcessor)|api|compile|testCompile|ksp|kapt)\b\s*[(\s\"']", re.I)
+    r"(?m)(?:^|[{;])\s*(?:\w*(?:implementation|compileOnly|runtimeOnly|annotationProcessor)|api|compile|testCompile|ksp|kapt)\b\s*[(\s\"']", re.I)
 
 
 def _manifest(name: str, text: str) -> tuple[bool, list[str], set[str]]:
@@ -178,7 +178,7 @@ def _requirements(text: str, path: str, known: set[str]):
 
 def _empty(name: str, text: str) -> bool:
     if name == "pom.xml":
-        return "<dependency>" not in text
+        return not re.search(r"<(?:[\w.-]+:)?dependency[\s>]", text)
     if name == "gradle.lockfile":
         return not re.search(r"(?m)^[^#=\s]+:", text)
     if name == "bun.lock":

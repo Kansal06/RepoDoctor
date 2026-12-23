@@ -1,16 +1,26 @@
 # RepoDoctor
 
-RepoDoctor downloads one commit of a GitHub repository to your Windows computer, looks for file bombs and malware first, runs six checks on it, and shows a report in your browser. The report lists what was checked, what could not be checked, and what was found. The **Fix the easy ones** button repairs problems that have one clear answer and gives you the changed files. RepoDoctor does not run the repository's code or install its packages. It never says that a repository is safe: a report without problems only means that these checks found none.
+RepoDoctor downloads one commit of a GitHub repository to your Windows computer, looks for file bombs and malware first, runs eight checks on it, and shows a report with a score out of 100 in your browser. The report lists what was checked, what could not be checked, and what was found. The **Fix the easy ones** button repairs problems that have one clear answer and gives you the changed files. RepoDoctor does not run the repository's code or install its packages. It never says that a repository is safe: a report without problems only means that these checks found none.
+
+![A report with the score, the points of each area and what to fix first](docs/report.png)
+
+| While it runs | On paper or as a PDF |
+| --- | --- |
+| ![The checks while they run](docs/live.png) | ![The first page of a saved report](docs/pdf.png) |
+
+What is new is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Give it to someone else
 
-Build a ZIP file for people who only want to use RepoDoctor. Commit first, then run this in the project folder:
+The newest ZIP file is on the page [Releases](https://github.com/Kansal06/RepoDoctor/releases). While this repository is private, only people with access to it can open that page, so send them the file.
+
+To build a ZIP file for people who only want to use RepoDoctor, commit first, then run this in the project folder:
 
 ```powershell
 .venv\Scripts\python.exe installer\build.py
 ```
 
-It writes `release\RepoDoctor-<version>.zip`, which holds the app and no reports or settings of yours. The other person unpacks it and double-clicks **Install RepoDoctor**. They need Windows 11 and an internet connection, but no administrator rights and none of the programs below. The installer downloads the tested versions of Python, Git, Node.js, Gitleaks, OSV-Scanner and uv from their makers, compares each file with its published checksum, and puts everything into `%LOCALAPPDATA%\Programs\RepoDoctor`. It asks whether to add ClamAV too, and RepoDoctor then updates its signatures at each start. A newer ZIP updates the app and keeps the reports. How to remove it is in `Read me first.txt` in the ZIP.
+It writes `release\RepoDoctor-<version>.zip`, which holds the app and no reports or settings of yours. The other person unpacks it and double-clicks **Install RepoDoctor**. They need Windows 11 and an internet connection, but no administrator rights and none of the programs below. The installer downloads the tested versions of Python, Git, Node.js, Gitleaks, OSV-Scanner and uv from their makers, compares each file with its published checksum, and puts everything into `%LOCALAPPDATA%\Programs\RepoDoctor`. It asks whether to add ClamAV, whose signatures RepoDoctor then updates at each start, and whether to add the Java check. A newer ZIP updates the app and keeps the reports. How to remove it is in `Read me first.txt` in the ZIP.
 
 The files are not signed, so Windows can show a warning.
 
@@ -25,8 +35,9 @@ This part and the next one are for working on RepoDoctor itself.
 - [Scoop](https://scoop.sh), to install Gitleaks and OSV-Scanner
 - Optional: [uv](https://docs.astral.sh/uv/), so that the Fix button can repair `uv.lock` files
 - Optional: ClamAV, to recognise known malware. It needs about 600 MB of disk space and 1.3 GB of free memory during a scan.
+- Optional: PMD and a Java runtime, to check Java code. Install RepoDoctor with its installer, add the Java check, and copy the folder `programs` from there into your clone.
 
-Tested with Gitleaks 8.30.1 and OSV-Scanner 2.8.0. OSV-Scanner 2.7.1 was planned, but Scoop installs the newest version, and 2.8.0 is what was tested. Scoop may give you a newer version of either tool.
+Tested with PMD 7.30.0, Gitleaks 8.30.1 and OSV-Scanner 2.8.0. OSV-Scanner 2.7.1 was planned, but Scoop installs the newest version, and 2.8.0 is what was tested. Scoop may give you a newer version of either tool.
 
 ## Set up
 
@@ -176,8 +187,8 @@ These are the results. They are never mixed:
 
 | Result | Meaning |
 | --- | --- |
-| Threat found | It was measured, or it matches the signature of known malware. Signatures can be wrong. The six checks do not run, and the verdict says so. |
-| Suspicious | It looks wrong, but it can be innocent. You must decide. The six checks still run. |
+| Threat found | It was measured, or it matches the signature of known malware. Signatures can be wrong. The eight checks do not run, and the verdict says so. |
+| Suspicious | It looks wrong, but it can be innocent. You must decide. The eight checks still run. |
 | Limit reached | Something is larger than RepoDoctor reads. This says nothing about intent. A large repository is never called a threat because of its size. |
 | Not checked | It could not be examined. This is a gap, not a pass. |
 | Nothing found | It was examined, and nothing was found. |
@@ -185,20 +196,22 @@ These are the results. They are never mixed:
 
 If a threat is found, there is no score. The report starts with the threat instead.
 
-## The six checks
+## The eight checks
 
 | Check | What is read | Rules | Not covered |
 | --- | --- | --- | --- |
 | Python code (Ruff) | `.py` and `.pyi` files | Syntax errors, likely bugs and unused code: E9, F and B without B008, in `tools/ruff.toml` | Style, Jupyter notebooks |
 | JavaScript code (ESLint) | `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts` and `.cts` files | ESLint's recommended rules without `no-undef`, and unused variables, in `tools/eslint/eslint.config.mjs` | Type errors, code inside `.vue`, `.svelte` or `.html` files |
-| Passwords and keys (Gitleaks) | Text files in the scanned commit | The rules of Gitleaks 8.30.1, in `tools/gitleaks.toml` | Earlier commits, archives, most lockfiles, some vendored files, secret formats that Gitleaks does not know |
-| Packages (OSV-Scanner) | npm and Python lockfiles, requirements files and manifests | Published advisories from osv.dev | Other ecosystems, dependencies without an exact version, whether your code reaches the flaw |
+| Java code (PMD, optional) | `.java` files | Likely bugs and unused code, in `tools/pmd.xml`. The code is not built. | Style, mistakes that depend on another library, Kotlin |
+| Passwords and keys (Gitleaks) | Text files in the scanned commit | The rules of Gitleaks 8.30.1, in `tools/gitleaks.toml` | Archives, most lockfiles, some vendored files, secret formats that Gitleaks does not know |
+| Old passwords (Gitleaks) | All versions that led to the scanned commit | The same rules. A secret that the current files still have is only in the check above. | Other branches, versions beyond the newest 5,000, a history that does not fit into the download limit. The last two are shown as a gap. |
+| Packages (OSV-Scanner) | npm, Python and Java lockfiles, requirements files, `pom.xml` and manifests | Published advisories from osv.dev | Other ecosystems, dependencies without an exact version, whether your code reaches the flaw |
 | README (built in) | The README that GitHub displays | It exists and has purpose, usage and license sections. Setup and configuration are expected only when the repository appears to need them | Whether the text is correct. Sections are checked only in Markdown that is mostly in Latin letters |
 | Links (built in) | Markdown files | Relative links and heading anchors match the files in the commit, including letter case | External links, which are counted but not opened, line anchors, links into submodules or outside the repository |
 
-The supported lockfiles are `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `poetry.lock`, `uv.lock`, `pdm.lock`, `Pipfile.lock` and `pylock.toml`. Python requirements files, `requirements*.txt` and `requirements/*.txt`, are read too.
+The supported lockfiles are `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `poetry.lock`, `uv.lock`, `pdm.lock`, `Pipfile.lock`, `pylock.toml` and `gradle.lockfile`. Python requirements files, `requirements*.txt` and `requirements/*.txt`, are read too. A `pom.xml` names only the packages that a project asks for itself, so a Maven project is always shown as partly checked.
 
-RepoDoctor uses its own rules, not the settings files of the scanned repository. Comments in the code that turn off a Ruff or ESLint rule still work. Comments that hide a secret from Gitleaks do not.
+RepoDoctor uses its own rules, not the settings files of the scanned repository. Comments in the code that turn off a Ruff, ESLint or PMD rule still work. Comments that hide a secret from Gitleaks do not.
 
 ## The score
 
@@ -207,16 +220,16 @@ A report has a score out of 100, and points for seven areas. The weakest area is
 | Area | Weight | How the points are counted |
 | --- | --- | --- |
 | Security | 25% | The worst problem decides the range: critical 0 to 39, high or unrated 40 to 59, medium 60 to 84, low 85 to 97. More problems lower it further. |
-| Code quality | 20% | The share of Python and JavaScript files without a problem. A small problem counts one third. |
+| Code quality | 20% | The share of Python, JavaScript and Java files without a problem. A small problem counts one third. |
 | Testing | 15% | There are tests, there are enough test files for the code (one for three code files), and a service such as GitHub Actions runs them. RepoDoctor only looks for the tests. It does not run them. |
 | Documentation | 15% | A README, the sections it needs, and links that work |
 | Packages | 15% | Like Security, for known security holes in packages |
-| Maintainability | 5% | Lines after the first 500 of a file, and functions with a complexity of more than 15 (only Python and JavaScript) |
+| Maintainability | 5% | Lines after the first 500 of a file, and functions with a complexity of more than 15 (only Python, JavaScript and Java) |
 | Project setup | 5% | A license file, automatic checks, a `.gitignore`, and no files such as `node_modules` or `.env` |
 
 - **The total** is 70% the average of the areas, with these weights, and 30% the weaker one of Security and Packages. So a good README cannot hide a serious problem. With a critical, high or unrated problem in one of the two, the score is never more than 79.
 - **An area that the project does not need** is left out, for example Testing for a project without code.
-- **If something could not be checked,** the score is never more than 89. This includes code and packages of other languages than Python and JavaScript. Without a result for passwords and keys, there is no score.
+- **If something could not be checked,** the score is never more than 89. This includes code and packages of other languages than Python, JavaScript and Java. Without a result for passwords and keys, there is no score.
 - **A scan from before the score existed** has none. Scan the repository again.
 - **Architecture and performance** have no points, because nobody can measure them only by reading the files.
 
@@ -237,18 +250,18 @@ The score is a guide. Even 100 does not prove that a project has no problems. Th
 
 A **gap** is something that should have been checked but was not. Partly checked, Not checked, Failed and Took too long are gaps. The card of a check gives the reason. A gap is not a pass.
 
-**Fix these first** groups the findings into steps, the most serious first. For a package it names one version only if that version has a fix for all of its known flaws. **Problems over time** compares up to 12 completed scans of the same branch.
+**Fix these first** groups the findings into steps, the most serious first. For a package it names one version only if that version has a fix for all of its known flaws. **Problems over time** compares up to 12 completed scans of the same branch, and **Score over time** shows their points. **Save as PDF** opens the print window of the browser. Choose "Save as PDF" there as the printer.
 
 | Severity | Used for |
 | --- | --- |
 | Critical | A confirmed threat, a possible secret of a known kind, or a vulnerability with a score of 9.0 or more |
-| High | A vulnerability with a score from 7.0 to 8.9, or a suspicious file that is hard to explain |
+| High | A secret of a known kind in an old version, a vulnerability with a score from 7.0 to 8.9, or a suspicious file that is hard to explain |
 | Unrated | A vulnerability without a published score |
 | Medium | Any other suspicious file, a generic secret pattern, any possible secret in a test, example or documentation path, a likely bug, a syntax error, a missing README, or a vulnerability with a score from 4.0 to 6.9 |
-| Low | Unused or redundant code, a missing README section, a broken link, or a vulnerability with a score below 4.0 |
+| Low | A possible secret of an unknown kind in an old version, unused or redundant code, a missing README section, a broken link, or a vulnerability with a score below 4.0 |
 | Info | A limit that was reached |
 
-Each finding also has a confidence: high, medium or low. Tools make mistakes, so read the code before you change it. If a secret is real, revoke it first. Deleting it from the code is not enough, because Git history keeps it.
+Each finding also has a confidence: high, medium or low. Tools make mistakes, so read the code before you change it. If a secret is real, revoke it first. Deleting it from the code is not enough, because Git history keeps it. RepoDoctor cannot see whether an old secret was already revoked, so it reports it again in each scan.
 
 ## The Fix button
 
@@ -268,7 +281,7 @@ RepoDoctor does not run your project, so it cannot know whether everything still
 
 ## What leaves this computer
 
-- **GitHub** receives the repository address and the branch, if you gave one, to download the commit. It also receives one request for the repository's description, visibility, license and archived flag. If you saved a key, GitHub receives it when you save it, and for repositories that are not public.
+- **GitHub** receives the repository address and the branch, if you gave one, to download the commit and its older versions. It also receives one request for the repository's description, visibility, license and archived flag. If you saved a key, GitHub receives it when you save it, and for repositories that are not public.
 - **osv.dev** receives the names and versions of the packages in the lockfiles and requirements files, also those of a private repository.
 - **registry.npmjs.org** and **pypi.org** receive the names of packages, but only when you use the Fix button.
 - **database.clamav.net** is asked for new signatures at each start, but only if the installer added ClamAV. It receives nothing about your scans.
@@ -318,7 +331,9 @@ These limits affect only a part of the scan:
 | Full path on disk | 240 characters | The file is skipped |
 | Ruff | 60 seconds | The check times out |
 | ESLint | 120 seconds | The check times out |
+| PMD | 120 seconds and 1 GB of memory | The check times out or fails |
 | Gitleaks | 120 seconds | The check times out |
+| Old versions | 150 seconds, 5,000 versions, and 250 MB on disk together with the download | The check is shown as a gap |
 | OSV-Scanner | 90 seconds | The check times out |
 | README and links | 30 seconds each | The check times out |
 | Memory of one tool and the programs it starts | 3 GB | The check fails |
@@ -347,7 +362,7 @@ Checks can have less time than this, because all of them must end 20 seconds bef
 - Install scripts are followed into the files that they start, but not further into what those files import or start. A Composer class in a file with another name is not found. Ruby, Perl and Makefile steps are shown as a gap.
 - Windows Defender can block a malicious file before ClamAV reads it. This is a gap too, and Windows then shows its own warning.
 - A repository that keeps malware samples or archive bombs as test files is reported as a confirmed threat, although its owner put them there on purpose.
-- Only the current commit of one branch is checked. A secret in an earlier commit is not found.
+- Only the current commit of one branch is checked. In its older versions, RepoDoctor looks only for secrets.
 - A secret that Gitleaks does not recognise can still appear in an excerpt. RepoDoctor also hides common secret formats and lines that look like a password assignment, but it cannot know every secret.
 - A branch name, a file name or a package name can hold a secret that nothing recognises. It is then stored and shown.
 - If the secret check does not finish cleanly, the report has no excerpts, because it is not known which lines are safe to show.
@@ -404,6 +419,8 @@ The page tests use Microsoft Edge and made-up data. Build the page first, then r
 npm run e2e
 ```
 
+GitHub runs all of this for every pull request and every push to `main`, in `.github/workflows/tests.yml`. It also installs RepoDoctor from its own ZIP file. In a private repository, each run uses about 15 of the free minutes.
+
 To work on the page, start RepoDoctor in one terminal. In a second terminal, run this in `frontend` and open the address it prints. The Vite server passes `/api` requests to port 8765.
 
 ```powershell
@@ -420,7 +437,7 @@ To add a check:
 
 ## License
 
-No license has been chosen for RepoDoctor yet. Others may not reuse its code until the owner adds one.
+RepoDoctor has the [MIT license](LICENSE).
 
 It uses this third-party work:
 
@@ -438,6 +455,8 @@ It uses this third-party work:
 | FastAPI, markdown-it-py | MIT |
 | Uvicorn, HTTPX, psutil, YARA-X | BSD-3-Clause |
 | ClamAV, optional and not part of RepoDoctor | GPL-2.0 |
+| PMD, optional and not part of RepoDoctor | BSD-style |
+| Eclipse Temurin (Java), optional and not part of RepoDoctor | GPL-2.0 with Classpath Exception |
 | pywin32 | PSF |
 | pytest | MIT |
 | Playwright | Apache-2.0 |

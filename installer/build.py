@@ -21,7 +21,7 @@ def committed(*paths: str) -> list[str]:
 
 def files() -> dict[str, Path]:
     """Name in the ZIP -> file."""
-    found = {f"app/{p}": ROOT / p for p in committed("repodoctor", "tools", "README.md", "requirements.lock")}
+    found = {f"app/{p}": ROOT / p for p in committed("repodoctor", "tools", "README.md", "CHANGELOG.md", "LICENSE", "docs", "requirements.lock")}
     page = {p.relative_to(PAGE / "dist").as_posix(): p for p in (PAGE / "dist").rglob("*") if p.is_file()}
     # Vite copies everything from public/, also a private file that Git ignores.
     known = {"index.html", *(p.removeprefix("frontend/public/") for p in committed("frontend/public"))}

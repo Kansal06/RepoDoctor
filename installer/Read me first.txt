@@ -1,6 +1,6 @@
 RepoDoctor checks a GitHub project on your own computer and fixes the
 easy problems. It needs Windows 11, an internet connection and about 500 MB,
-or 760 MB with the virus scanner that you can add.
+or up to 1.1 GB with the two extra parts that you can add.
 
 
 INSTALL
@@ -12,7 +12,8 @@ INSTALL
 3. Type y and press Enter.
 4. Choose if you also want ClamAV, a free virus scanner. Without it, everything
    else works, and the report says that known viruses were not looked for.
-   Then it takes a few minutes. To add ClamAV later, start this again.
+5. Choose if you also want to check Java code. Then it takes a few minutes.
+   To add one of the two later, start this again.
 
 
 USE
@@ -35,4 +36,5 @@ REMOVE
    too if you do not need them.
 
 To remove only the virus scanner, close RepoDoctor and delete the folder clamav
-and the file clamav.ok. They are in RepoDoctor\programs.
+and the file clamav.ok. They are in RepoDoctor\programs. To remove only the
+Java check, delete java, java.ok, pmd and pmd.ok there.

@@ -1,0 +1,60 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      APP: D:\RepoDoctor test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Build the page and the ZIP file
+        run: |
+          npm ci --ignore-scripts --prefix frontend
+          python installer/build.py
+
+      # On a clean computer, the way another person does it.
+      - name: Install RepoDoctor from the ZIP file
+        run: |
+          Expand-Archive release/*.zip D:\zip
+          $setup = (Get-ChildItem D:\zip -Recurse -Filter setup.ps1).FullName
+          New-Item D:\icons -ItemType Directory | Out-Null
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup -To $env:APP -ShortcutsIn D:\icons -JavaCheck -Quiet
+          if (-not (Test-Path D:\icons\RepoDoctor.lnk)) { throw 'There is no icon.' }
+
+      # The tests use the programs of that installation.
+      - name: Get ready for the tests
+        run: |
+          'git\cmd', 'node', 'gitleaks', 'osv', 'uv' | ForEach-Object { "$env:APP\programs\$_" } | Add-Content $env:GITHUB_PATH
+          New-Item programs -ItemType Junction -Target "$env:APP\programs" | Out-Null
+          npm ci --ignore-scripts --prefix tools/eslint
+
+      - name: Check the code
+        run: '& "$env:APP\.venv\Scripts\ruff.exe" check .'
+      - name: Test the back end
+        run: '& "$env:APP\.venv\Scripts\python.exe" -m pytest -q'
+      - name: Test the page
+        working-directory: frontend
+        run: npx playwright test --reporter=line
