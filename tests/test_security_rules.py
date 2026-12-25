@@ -116,6 +116,20 @@ def test_javascript(scan, tools):
         (4, sql), (5, sql), (7, sql), (8, command), (9, command), (10, "no-eval"), (11, "no-new-func")]]
 
 
+def test_variables_made_of_themselves_do_not_block_the_check(scan, tools):
+    if not EslintCheck(tools).probe().version:
+        pytest.skip("ESLint is not installed.")
+    chain = "".join(f"const v{i + 1} = v{i} + v{i};\n" for i in range(60))
+    report = scan({
+        "self.js": "export function f(db) { const x = x + x; db.query(x); }\n",
+        "pair.js": "export function f(db) { const a = b + b, b = a + a; db.query(a); }\n",
+        "chain.js": f'export function f(db, name) {{\nconst v0 = "SELECT * FROM t WHERE a = " + name;\n{chain}db.query(v60);\n}}\n',
+        "twice.js": 'const T = "users";\nexport const f = db => db.query(`SELECT * FROM ${T} JOIN b ON ${T}.id = b.id`);\n',
+    }, [EslintCheck], seconds=30)
+    assert [c["analysed"] for c in report.checks] == [4]
+    assert found(report) == [("chain.js", 63, "repodoctor/sql-injection")]
+
+
 def test_java(scan, tools):
     if not tools.java or not tools.pmd:
         pytest.skip("The Java check is not installed.")

@@ -12,23 +12,24 @@ function variable(context, node) {
   return null;
 }
 
-/** The value a variable starts with, or the node itself. */
-function source(context, node) {
-  if (node?.type !== "Identifier") return node;
-  const def = variable(context, node);
-  return def?.type === "Variable" && def.node.id.type === "Identifier" && def.node.init || node;
-}
-
-/** The fixed pieces and the other pieces of a text. */
-function pieces(context, node, found = { fixed: "", open: 0 }, depth = 0) {
-  const from = depth < 50 ? source(context, node) : node;
+/** The fixed pieces and the other pieces of a text. Each variable counts once, so x = x + x cannot go on forever. */
+function pieces(context, node, found = { fixed: "", open: 0, seen: new Set() }) {
+  let from = node;
+  if (node?.type === "Identifier") {
+    const def = variable(context, node);
+    if (def?.type === "Variable" && def.node.id.type === "Identifier" && def.node.init) {
+      if (found.seen.has(def.node)) return found;
+      found.seen.add(def.node);
+      from = def.node.init;
+    }
+  }
   if (from?.type === "BinaryExpression" && from.operator === "+") {
-    pieces(context, from.left, found, depth + 1);
-    pieces(context, from.right, found, depth + 1);
+    pieces(context, from.left, found);
+    pieces(context, from.right, found);
   } else if (from?.type === "TemplateLiteral") {
     from.quasis.forEach((part, i) => {
       found.fixed += part.value.cooked ?? "";
-      if (i < from.expressions.length) pieces(context, from.expressions[i], found, depth + 1);
+      if (i < from.expressions.length) pieces(context, from.expressions[i], found);
     });
   } else if (from?.type === "Literal") {
     found.fixed += from.value;
