@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, errorText, type Counts, type Scan, type Step } from "./api";
 import { Checks } from "./Checks";
 import { date, go, list, number, plural, withQuery, withYear } from "./lib";
+import { gsap, Pulse, useMove, useReveal } from "./motion";
 import { Panel } from "./Panel";
 import { Problems } from "./Problems";
 import { Safety } from "./Safety";
@@ -31,8 +32,10 @@ export function Report({ scan, problem, sending, onScan }: Props) {
     }
   }
 
+  const page = useRef<HTMLDivElement>(null);
+  useReveal(page, ":scope > .card:not(.hero), :scope > .cols > *", [scan.id]);
   return (
-    <div className="inner">
+    <div className="inner" ref={page}>
       {problem && <p role="alert" className="card error"><Icon name="warn" />{problem}</p>}
       <Hero scan={scan} score={scored} sending={sending} onScan={onScan} onDelete={() => { setError(null); setRemoving(true); }} />
 
@@ -61,8 +64,14 @@ function Hero({ scan, score, sending, onScan, onDelete }: {
   const done = scan.state === "completed", nothing = done && !!nothingChecked(scan), full = done && !nothing;
   const { bad, ...words } = summary(scan);
   const { title, text } = (score && advice(score)) ?? words;
+  const box = useRef<HTMLElement>(null);
+  useMove(box, () => {
+    gsap.from(".who, .mark, h1, .say, .go > *", { y: 16, opacity: 0, duration: 0.45, stagger: 0.05, ease: "power3.out", clearProps: "all" });
+  }, [scan.id]);
+  // A healthy project has a calm heart.
+  const heart = score && { tone: `--${band(score.total).tone}`, rate: Math.round(112 - score.total * 0.72) };
   return (
-    <section className={`card hero ${bad ? "bad" : ""} ${full ? "" : "ended"}`}>
+    <section ref={box} className={`card hero ${heart ? "alive" : ""} ${bad ? "bad" : ""} ${full ? "" : "ended"}`}>
       <div>
         <div className="who">
           <Face bad={bad} nothing={nothing} />
@@ -78,6 +87,7 @@ function Hero({ scan, score, sending, onScan, onDelete }: {
         {done && <Origin scan={scan} />}
         <Buttons scan={scan} sending={sending} onScan={onScan} onDelete={onDelete} />
       </div>
+      {heart && <Pulse {...heart} base={0.74} height={0.6} className="heart" />}
       {score ? <Ring scan={scan} score={score} /> : full && <Donut scan={scan} />}
     </section>
   );

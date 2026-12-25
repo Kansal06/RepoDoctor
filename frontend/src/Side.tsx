@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Repository } from "./api";
 import type { IconName } from "./icons";
-import { isActive, number, plural, setTheme, useTheme } from "./lib";
+import { isActive, number, plural, setMotion, setTheme, useMotion, useTheme } from "./lib";
 import { Badge, band } from "./Score";
 import { Icon, Link, listGap, listNothing, serious, SEVERITY, Tile, total, worst, type Tone } from "./ui";
 
@@ -24,7 +24,7 @@ export function Side({ repositories, current }: { repositories: Repository[] | n
   const [open, setOpen] = useState(false);
   const side = useRef<HTMLElement>(null);
   const menu = useRef<HTMLButtonElement>(null);
-  const theme = useTheme();
+  const theme = useTheme(), motion = useMotion();
 
   function close() {
     setOpen(false);
@@ -81,6 +81,9 @@ export function Side({ repositories, current }: { repositories: Repository[] | n
             </ul>
           </>
         )}
+        <button type="button" role="switch" aria-checked={motion === "full"} className="switch" onClick={() => setMotion(motion === "full" ? "less" : "full")}>
+          <Icon name="pulse" className="s" />Animations<i />
+        </button>
         <div className="theme" role="group" aria-label="Colours">
           <button type="button" aria-pressed={theme === "light"} onClick={() => setTheme("light")}><Icon name="sun" className="s" />Light</button>
           <button type="button" aria-pressed={theme === "dark"} onClick={() => setTheme("dark")}><Icon name="moon" className="s" />Dark</button>

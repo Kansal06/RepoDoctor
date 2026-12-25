@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, errorText, type Past, type Scan } from "./api";
 import { date, day, number, plural, time } from "./lib";
+import { gsap, useMove } from "./motion";
 import { serious, Tile, total } from "./ui";
 
 /** What the graph shows: the score, or the number of problems and how many of them are serious. */
@@ -76,6 +77,12 @@ function History({ id }: { id: number }) {
 }
 
 function Graph({ data, last, view }: { data: Point[]; last: Point; view: View }) {
+  const plot = useRef<HTMLDivElement>(null);
+  useMove(plot, () => {
+    gsap.timeline({ scrollTrigger: { trigger: plot.current, start: "top 85%", once: true } })
+      .from(".draw", { clipPath: "inset(-10% 100% -10% 0)", duration: 1.1, ease: "power2.inOut", clearProps: "all" })
+      .from(".area li > i", { scale: 0, duration: 0.45, stagger: 0.08, ease: "back.out(3)", clearProps: "scale" }, 0.15);
+  });
   const score = view === "score", main = (d: Point) => (score ? d.score! : d.all);
   const { top, ticks } = axis(score ? 100 : Math.max(...data.map((d) => d.all)));
   const end = data.length - 1;
@@ -100,16 +107,16 @@ function Graph({ data, last, view }: { data: Point[]; last: Point; view: View })
         {data.some((d) => d.gap) && <span><i className="g" />Not fully checked</span>}
         {oneDay && <span className="soft small push">All on {day(last.at)}</span>}
       </div>
-      <div className="plot">
+      <div className="plot" ref={plot}>
         <div className="ys" aria-hidden>
           {ticks.map((v) => <span key={v} style={{ top: `${y(v)}%` }}>{number(v)}</span>)}
         </div>
         <div className="area" style={{ containerType: "inline-size" }}>
           <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
             {ticks.map((v) => <path key={v} className="grid" d={`M0 ${y(v)}H100`} />)}
-            <path className="wash" d={`${path(main)}V100H0Z`} />
+            <g className="draw"><path className="wash" d={`${path(main)}V100H0Z`} />
             <path className="all" d={path(main)} />
-            {red && <path className="serious" d={path((d) => d.serious)} />}
+            {red && <path className="serious" d={path((d) => d.serious)} />}</g>
           </svg>
           <ol role="list" aria-label="Scans, oldest first" className={hidden ? "quiet" : ""}>
             {data.map((d, i) => (

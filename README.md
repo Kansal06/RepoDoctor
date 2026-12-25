@@ -454,6 +454,8 @@ It uses this third-party work:
 | Ruff, ESLint, typescript-eslint | MIT |
 | TypeScript | Apache-2.0 |
 | React, Vite | MIT |
+| Lenis, Three.js, Vanta | MIT |
+| GSAP | Its own free license, not open source: [gsap.com/standard-license](https://gsap.com/standard-license) |
 | FastAPI, markdown-it-py | MIT |
 | Uvicorn, HTTPX, psutil, YARA-X | BSD-3-Clause |
 | ClamAV, optional and not part of RepoDoctor | GPL-2.0 |

@@ -1,6 +1,8 @@
 import type { Area, Counts, Scan, Score } from "./api";
 import type { IconName } from "./icons";
+import { useRef } from "react";
 import { number, plural } from "./lib";
+import { CountUp, gsap, useMove } from "./motion";
 import { Icon, Link, Pill, SEVERITIES, SEVERITY, show, Tile, type Tone } from "./ui";
 
 export const POINTS: Record<string, { name: string; icon: IconName; next: string; how: string }> = {
@@ -51,15 +53,25 @@ const ROUND = 2 * Math.PI * 46;
 
 export function Ring({ scan, score }: { scan: Scan; score: Total }) {
   const counts: Counts = scan.severities, circle = { cx: 52.5, cy: 52.5, r: 46 };
+  const gain = score.after - score.total, box = useRef<HTMLDivElement>(null);
+  useMove(box, () => {
+    gsap.timeline()
+      .from(".mine", { strokeDasharray: `0 ${ROUND}`, duration: 1.3, ease: "power2.out" })
+      .fromTo(".more", { opacity: 0 }, { opacity: 0.45, duration: 0.5, clearProps: "opacity" })
+      .from(".gain", { y: 8, opacity: 0, duration: 0.4, ease: "back.out(2)", clearProps: "all" }, "<")
+      .from(".legend li", { x: 14, opacity: 0, duration: 0.35, stagger: 0.06, clearProps: "all" }, 0.3);
+  }, [scan.id]);
   return (
-    <div className="ring">
-      <div className="donut score">
+    <div className="ring" ref={box}>
+      <div><div className="donut score">
         <svg viewBox="0 0 105 105" aria-hidden>
           <circle {...circle} style={{ stroke: "var(--none-2)" }} />
-          <circle {...circle} strokeLinecap="round" strokeDasharray={`${(score.total / 100) * ROUND} ${ROUND}`} style={{ stroke: `var(--${band(score.total).tone})` }} />
+          {gain > 0 && <circle {...circle} className="more" strokeDasharray={`${(score.after / 100) * ROUND} ${ROUND}`} style={{ stroke: "var(--good)" }} />}
+          <circle {...circle} className="mine" strokeLinecap="round" strokeDasharray={`${(score.total / 100) * ROUND} ${ROUND}`} style={{ stroke: `var(--${band(score.total).tone})` }} />
         </svg>
-        <p><b>{score.total}</b>out of 100</p>
+        <p><b><CountUp value={score.total} /></b>out of 100</p>
       </div>
+      {gain > 0 && <p className="gain" title={`The score if you fix everything in ${POINTS[score.focus]!.name}`}><Icon name="arrow" />{score.after} possible</p>}</div>
       <Legend scan={scan} counts={counts} />
     </div>
   );
@@ -81,6 +93,12 @@ export function Legend({ scan, counts }: { scan: Scan; counts: Counts }) {
 }
 
 export function Points({ scan, score }: { scan: Scan; score: Score }) {
+  const list = useRef<HTMLUListElement>(null);
+  useMove(list, () => {
+    gsap.utils.toArray<HTMLElement>(".track i", list.current).forEach((bar, i) => {
+      gsap.from(bar, { scaleX: 0, transformOrigin: "0 50%", duration: 0.9, delay: i * 0.04, ease: "power3.out", clearProps: "transform", scrollTrigger: { trigger: bar, start: "top 96%", once: true } });
+    });
+  }, [scan.id]);
   const areas = order(score.areas), counted = areas.filter((a) => a.points !== null).length;
   return (
     <section className="card" aria-labelledby="points">
@@ -92,7 +110,7 @@ export function Points({ scan, score }: { scan: Scan; score: Score }) {
           {score.limited && " Something could not be checked, so the score cannot be more than 89."}
         </p>
       </div></div>
-      <ul className="points">{areas.map((a, i) => <li key={a.key}><Row scan={scan} area={a} first={i === 0} /></li>)}</ul>
+      <ul className="points" ref={list}>{areas.map((a, i) => <li key={a.key}><Row scan={scan} area={a} first={i === 0} /></li>)}</ul>
       <How />
     </section>
   );

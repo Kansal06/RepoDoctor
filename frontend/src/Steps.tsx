@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Scan, Step } from "./api";
 import { number, plural, withQuery } from "./lib";
+import { gsap, useMove } from "./motion";
 import { describe } from "./Panel";
 import { Icon, Link, Pill, SeverityPills, total } from "./ui";
 
@@ -36,9 +37,12 @@ export function Steps({ scan, steps, count, covered, error }: {
   scan: Scan; steps: Step[] | null; count: number; covered: number; error: string | null;
 }) {
   const [all, setAll] = useState(false);
-  const sum = total(scan.severities);
+  const sum = total(scan.severities), box = useRef<HTMLElement>(null);
+  useMove(box, () => {
+    if (steps?.length) gsap.from(".fix li:not(.paper)", { x: -18, opacity: 0, duration: 0.4, stagger: 0.06, ease: "power3.out", clearProps: "all", scrollTrigger: { trigger: box.current, start: "top 85%", once: true } });
+  }, [!!steps?.length, all]);
   return (
-    <section className="card" id="fix" tabIndex={-1} aria-labelledby="fix-title">
+    <section ref={box} className="card" id="fix" tabIndex={-1} aria-labelledby="fix-title">
       <div className="head">
         <div>
           <h2 id="fix-title">{sum ? "Fix these first" : "Nothing found to fix"}</h2>

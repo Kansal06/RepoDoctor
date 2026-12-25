@@ -1297,3 +1297,23 @@ test('reduced motion allows pulses but no animated transforms or smooth scrollin
   await expect(code(page)).toBeVisible()
   await still()
 })
+
+test('the Animations switch starts and stops the moving network, and is remembered', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const problems: string[] = []
+  page.on('console', m => { if (['error', 'warning'].includes(m.type()) && /background|Content Security/.test(m.text())) problems.push(m.text()) })
+  await install(page, {})
+  await page.goto('/')
+  const animations = page.getByRole('switch', { name: 'Animations' })
+  const network = page.locator('.net canvas')
+  await expect(animations).not.toBeChecked()
+  await expect(network).toHaveCount(0)
+  await animations.click()
+  await expect(network).toHaveCount(1)
+  await page.reload()
+  await expect(animations).toBeChecked()
+  await expect(network).toHaveCount(1)
+  await animations.click()
+  await expect(network).toHaveCount(0)
+  expect(problems).toEqual([])
+})

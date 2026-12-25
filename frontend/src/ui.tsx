@@ -2,6 +2,7 @@ import { createElement, useEffect, useId, useRef, type AnchorHTMLAttributes, typ
 import type { Check, Counts, Repository, Scan, Severity } from "./api";
 import { ICONS, type IconName } from "./icons";
 import { go, href, number, type Params } from "./lib";
+import { scrollToPart } from "./motion";
 
 export type Tone = "critical" | "high" | "medium" | "low" | "none" | "good" | "violet" | "";
 
@@ -106,7 +107,7 @@ export function show(id: string) {
   setTimeout(() => {
     const target = document.getElementById(id);
     target?.focus({ preventScroll: true });
-    target?.scrollIntoView();
+    if (target) scrollToPart(target);
   });
 }
 

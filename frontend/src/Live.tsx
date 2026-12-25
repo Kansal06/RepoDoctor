@@ -1,6 +1,8 @@
+import { useEffect, useRef } from "react";
 import type { Check, Scan } from "./api";
 import type { IconName } from "./icons";
-import { clock, isActive, list, plural, number, useNow } from "./lib";
+import { clock, isActive, list, moving, plural, useNow } from "./lib";
+import { CountUp, gsap, Pulse, useMove, type PulseHandle } from "./motion";
 import { CHECKS, GAPS, Icon, inText, nothingChecked, Pill, safetyGap, Tile, total, type Tone } from "./ui";
 
 const STAGES: Record<string, [title: string, about: string]> = {
@@ -94,7 +96,7 @@ function sentences(scan: Scan, nodes: Node[]): [title: string, about: string] {
 const Nodes = ({ nodes, side = "" }: { nodes: Node[]; side?: string }) => (
   <div className={`nodes ${side}`}>
     {nodes.map(({ key, name, icon, state, text }) => (
-      <div key={key} className={`node ${state}`}>
+      <div key={key} data-key={key} className={`node ${state}`}>
         <Tile icon={icon} tone={LOOK[state][0]} size="mini" />
         <div className="grow"><h3>{name}</h3><p className="small">{text}</p></div>
         <Icon name={LOOK[state][1]} className={state === "now" ? "spin" : ""} />
@@ -106,6 +108,68 @@ const Nodes = ({ nodes, side = "" }: { nodes: Node[]; side?: string }) => (
 function line(i: number, count: number, left: boolean) {
   const y = ((i + 0.5) * 100) / count;
   return left ? `M0 ${y}C28 ${y} 22 50 50 50` : `M100 ${y}C72 ${y} 78 50 50 50`;
+}
+
+/** A place on line() in percent. `t` goes from the check (0) to the middle (1). */
+function along(t: number, i: number, count: number, left: boolean): [number, number] {
+  const y = ((i + 0.5) * 100) / count, u = 1 - t;
+  const mix = (a: number, b: number, c: number, d: number) => u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d;
+  const x = mix(0, 28, 22, 50);
+  return [left ? x : 100 - x, mix(y, y, 50, 50)];
+}
+
+const COLOUR: Record<State, string> = { done: "--good", later: "--low", found: "--high", miss: "--medium", off: "--none", now: "--brand", wait: "--none" };
+
+/** Dots run from a working check to the middle. When a check ends, its result runs there and the middle answers. */
+function useTraffic(stage: { current: HTMLDivElement | null }, nodes: Node[], half: number, onResult: (state: State) => void) {
+  const states = nodes.map((n) => n.state).join();
+  const before = useRef<string[] | null>(null);
+
+  function dot(i: number, tone: string, big: boolean, options: gsap.TweenVars) {
+    const mid = stage.current!.querySelector<HTMLElement>(".mid")!, left = i < half;
+    const el = document.createElement("i");
+    el.className = big ? "dot big" : "dot";
+    el.style.background = `var(${tone})`;
+    mid.querySelector(".dots")!.append(el);
+    const at = { t: 0 };
+    const place = () => {
+      const [x, y] = along(at.t, left ? i : i - half, left ? half : nodes.length - half, left);
+      gsap.set(el, { x: (x / 100) * mid.clientWidth, y: (y / 100) * mid.clientHeight });
+    };
+    place();
+    return { el, tween: gsap.to(at, { t: 0.72, onUpdate: place, ...options }) };
+  }
+
+  useMove(stage, () => {
+    const dots = nodes.flatMap((n, i) => (n.state !== "now" ? [] : [0, 0.55].map((delay) => dot(i, "--low", false, { duration: 1.1, delay, repeat: -1, ease: "none" }))));
+    return () => dots.forEach(({ el, tween }) => { tween.kill(); el.remove(); });
+  }, [states]);
+
+  useEffect(() => {
+    const old = before.current, next = nodes.map((n) => n.state);
+    before.current = next;
+    if (!old || !stage.current) return;
+    nodes.forEach((n, i) => {
+      if (old[i] === n.state || n.state === "now" || n.state === "wait") return;
+      onResult(n.state);
+      if (!moving()) return;
+      const card = stage.current!.querySelector(`[data-key="${n.key}"]`)!;
+      gsap.fromTo(card, { scale: 1.05 }, { scale: 1, duration: 0.7, ease: "elastic.out(1, .45)", clearProps: "scale" });
+      gsap.fromTo(card.querySelector(":scope > svg"), { scale: 0, rotate: -50 }, { scale: 1, rotate: 0, duration: 0.5, ease: "back.out(3)", clearProps: "all" });
+      if (n.state === "off") return;
+      const { el } = dot(i, COLOUR[n.state], true, { duration: 0.55, ease: "power2.in", onComplete: () => {
+        el.remove();
+        const hub = stage.current?.querySelector(".hub");
+        if (!hub) return;
+        const ring = document.createElement("i");
+        ring.className = "wave";
+        ring.style.borderColor = `var(${COLOUR[n.state]})`;
+        hub.parentElement!.append(ring);
+        gsap.fromTo(ring, { scale: 1, opacity: 0.9 }, { scale: 1.5, opacity: 0, duration: 0.9, ease: "power2.out", onComplete: () => ring.remove() });
+        gsap.fromTo(hub.querySelector(".core"), { scale: 1.1 }, { scale: 1, duration: 0.6, ease: "elastic.out(1, .4)", clearProps: "scale" });
+      } });
+    });
+  }, [states]);
 }
 
 function Badge({ scan, offline }: { scan: Scan; offline: boolean }) {
@@ -130,8 +194,21 @@ export function Live({ scan, offline, error, onCancel, onOpen }: {
   const half = Math.ceil(nodes.length / 2);
   const left = nodes.slice(0, half), right = nodes.slice(half);
   const sum = over ? total(scan.severities) : scan.checks.reduce((n, c) => n + (c.finding_count ?? 0), 0);
+  const page = useRef<HTMLDivElement>(null), stage = useRef<HTMLDivElement>(null), pulse = useRef<PulseHandle>(null);
+  useTraffic(stage, nodes, half, (state) => { if (state !== "off") pulse.current?.beat(COLOUR[state], state === "found" ? 1.2 : 1); });
+  useMove(page, () => {
+    gsap.timeline({ defaults: { ease: "power3.out", clearProps: "all" } })
+      .from(".hub", { scale: 0.6, opacity: 0, duration: 0.7, ease: "back.out(1.6)" })
+      .from(".nodes:not(.right) .node", { x: -26, opacity: 0, duration: 0.45, stagger: 0.05 }, 0.1)
+      .from(".nodes.right .node", { x: 26, opacity: 0, duration: 0.45, stagger: 0.05 }, 0.1)
+      .from(".lines path", { opacity: 0, duration: 0.5 }, 0.45);
+  });
+  useMove(page, () => {
+    gsap.from(".title", { y: 14, opacity: 0, duration: 0.4, ease: "power3.out", clearProps: "all" });
+    if (over) gsap.from(".scanend .btn", { scale: 0.85, duration: 0.8, ease: "elastic.out(1, .4)", clearProps: "all" });
+  }, [title]);
   return (
-    <div className="inner">
+    <div className="inner" ref={page}>
       {/* Only the stage: the checks change too often to read them all out. */}
       <p role="status" className="sr">{scan.state === "running" ? stageText(scan)[0] : title}</p>
       {offline && (
@@ -142,8 +219,7 @@ export function Live({ scan, offline, error, onCancel, onOpen }: {
         <div className="scantop">
           <div className="grow">
             <Badge scan={scan} offline={offline} />
-            <h1>{title}</h1>
-            <p className="soft">{about}</p>
+            <div className="title"><h1>{title}</h1><p className="soft">{about}</p></div>
           </div>
           <div className="timer">
             {scan.started_at && (
@@ -154,24 +230,27 @@ export function Live({ scan, offline, error, onCancel, onOpen }: {
             <span className="soft small">{scan.repository.owner}/{scan.repository.name}</span>
           </div>
         </div>
-        <div className="stage">
+        <div className="stage" ref={stage}>
           <Nodes nodes={left} />
           <div className="mid">
             <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="lines" aria-hidden>
               {left.map((n, i) => <path key={n.key} className={n.state} d={line(i, left.length, true)} />)}
               {right.map((n, i) => <path key={n.key} className={n.state} d={line(i, right.length, false)} />)}
             </svg>
+            <div className="dots" aria-hidden />
             <div className="hub">
               <i className="r3" /><i className="r2" /><i className="sweep" />
               <div className="core"><Icon name={over ? "docs" : "folder"} /></div>
             </div>
             {/* At the end a bare 0 would hide what was not checked. The heading says it in full. */}
             {(over ? sum > 0 : scan.state === "running") && (
-              <p className="tally"><b className="num">{number(sum)}</b>{sum === 1 ? " problem" : " problems"}{!over && " so far"}</p>
+              <p className="tally"><b className="num"><CountUp value={sum} duration={0.5} /></b>{sum === 1 ? " problem" : " problems"}{!over && " so far"}</p>
             )}
           </div>
           <Nodes nodes={right} side="right" />
         </div>
+        {/* Every check that ends is one beat, in the colour of its result. */}
+        <Pulse ref={pulse} tone="--low" base={0.72} height={0.62} className="strip" />
         <End scan={scan} nodes={nodes} onCancel={onCancel} onOpen={onOpen} />
       </section>
     </div>
