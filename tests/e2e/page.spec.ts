@@ -1320,3 +1320,20 @@ test('the Animations switch starts and stops the moving cells, and is remembered
   await expect.poll(moves).toBe(false)
   expect(problems).toEqual([])
 })
+
+test('on a touch phone everything is large enough to tap, and a field does not zoom the page', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true })
+  const page = await context.newPage()
+  const findings = [finding()]
+  await install(page, { scan: scan({ safety: safety(), findings, score: score(61) }), findings })
+  for (const address of ['/', '/?scan=42']) {
+    await page.goto(address)
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+    const bad = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('main :is(a, button, input, select, summary), .bar :is(a, button)')]
+      .filter(e => e.checkVisibility() && !e.matches('.stretch')) // the card around .stretch takes the tap
+      .filter(e => e.getBoundingClientRect().height < 43.5 || (e.matches('input, select') && parseFloat(getComputedStyle(e).fontSize) < 16))
+      .map(e => `${e.tagName} ${e.textContent || e.ariaLabel}`))
+    expect(bad).toEqual([])
+  }
+  await context.close()
+})
