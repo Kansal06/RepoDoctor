@@ -3,7 +3,7 @@
 ## Next
 
 - **Security mistakes in the code:** the checks for Python, JavaScript and Java now also find, for example, SQL or commands that are put together from text, and `eval`. No new program is needed.
-- **A new look:** glass panels over living cells, in mint and peach or in dark green. On the start page a magnifying lens shows what RepoDoctor finds. During a scan every check is a cell in a dish, and the score of a report fills a test tube. The switch **Animations** in the menu turns the movement on or off. It starts off if Windows is set to show fewer animations.
+- **A new look:** glass panels over living cells, in mint and peach or in dark green. On the start page a magnifying lens shows what RepoDoctor finds. During a scan every check is a cell in a dish, and the score of a report fills a test tube. The switch **Animations** in the menu turns the movement on or off. It starts off if Windows is set to show fewer animations, or if the computer has no graphics card.
 
 After the update, scan a project again. The points can be lower, because more is checked. They are not compared with older ones.
 

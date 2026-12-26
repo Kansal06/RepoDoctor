@@ -94,12 +94,23 @@ const paint = () => {
   for (const listener of listeners) listener();
 };
 
-// Animations: what the computer asks for, until the user chooses.
+/** Without a graphics card the processor draws everything. Blurred glass and moving pictures are too slow for it. */
+function noGraphicsCard() {
+  const gl = document.createElement("canvas").getContext("webgl");
+  if (!gl) return true;
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  gl.getExtension("WEBGL_lose_context")?.loseContext();
+  return /swiftshader|basic render|llvmpipe|software/i.test(name);
+}
+export const slow = noGraphicsCard();
+
+// Animations: what suits the computer, until the user chooses.
 export type Motion = "full" | "less";
 const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
 const paintMotion = () => {
   const value = localStorage.getItem("motion");
-  document.documentElement.dataset.motion = value === "full" || value === "less" ? value : calm.matches ? "less" : "full";
+  document.documentElement.dataset.motion = value === "full" || value === "less" ? value : calm.matches || slow ? "less" : "full";
   for (const listener of listeners) listener();
 };
 export const moving = () => document.documentElement.dataset.motion === "full";
@@ -110,6 +121,7 @@ export function setMotion(motion: Motion) {
 }
 
 export function startTheme() {
+  if (slow) document.documentElement.dataset.glass = "plain";
   paint();
   paintMotion();
   calm.addEventListener("change", paintMotion);

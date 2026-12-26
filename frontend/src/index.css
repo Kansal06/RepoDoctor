@@ -382,6 +382,7 @@ dialog { background: color-mix(in srgb, var(--card) 92%, transparent); backdrop-
 @media (max-width: 1080px) { .side { transform: translateX(-110%); background: color-mix(in srgb, var(--card) 90%, transparent); } .side.open { transform: none; } .bar { border-width: 0 0 1px; } .bar .tile { width: 24px; height: 24px; } }
 @media (max-width: 860px) { .hero, .ask { grid-template-columns: minmax(0, 1fr); } .ask h1 { max-width: none; } .why { margin-left: 10px; } .scanned .grow { grid-template-columns: minmax(0, 1fr); gap: 4px; } .hero .ring { max-width: 380px; } }
 @media (max-width: 600px) { .card { padding: 20px 16px; } .ask { padding: 24px 16px; gap: 28px; } .ask .lead { margin: 12px 0 24px; font-size: 16px; line-height: 25px; } .hero { padding: 20px 16px 84px; } .hero h1 { font-size: 28px; line-height: 34px; } .areas button { grid-template-columns: 1fr; gap: 0; } .tiles { margin: -8px -8px; } .tiles .scanned { padding: 12px 8px; } .points summary, .points .r { grid-template-columns: 24px minmax(0, 1fr) auto 16px; } .lens { width: 160px; height: 160px; } }
+:root[data-glass="plain"] :is(.card, .side, .bar, dialog) { -webkit-backdrop-filter: none; backdrop-filter: none; } :root[data-glass="plain"] :is(.bar, dialog) { background: var(--card); }
 @supports not (backdrop-filter: blur(1px)) { :root { --glass: var(--card); } }
 @media (prefers-reduced-transparency: reduce) { :root { --glass: var(--card) !important; } }
 
