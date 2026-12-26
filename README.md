@@ -446,7 +446,7 @@ It uses this third-party work:
 | Work | License |
 | --- | --- |
 | `tools/gitleaks.toml`, a copy of the rules of Gitleaks 8.30.1, © 2019 Zachary Rice | MIT, in `tools/gitleaks.LICENSE` |
-| Geist and JetBrains Mono fonts, from Fontsource | OFL-1.1 |
+| Instrument Sans and JetBrains Mono fonts, from Fontsource | OFL-1.1 |
 | Icons from Lucide, in `frontend/src/icons.ts` | ISC, in `frontend/src/icons.LICENSE` |
 | Gitleaks | MIT |
 | uv, optional and not part of RepoDoctor | MIT or Apache-2.0 |

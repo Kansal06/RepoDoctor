@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { addressOf, api, ApiError, errorText, NOT_RESPONDING, startScan, type Repository, type Scan } from "./api";
 import { go, isActive, useQuery } from "./lib";
+import { Cells } from "./Cells";
 import { Live } from "./Live";
-import { SmoothScroll, toTop } from "./motion";
+import { Sheen, SmoothScroll, toTop } from "./motion";
 import { Report } from "./Report";
 import { Side } from "./Side";
 import { Start } from "./Start";
@@ -67,7 +68,9 @@ export function App() {
 
   return (
     <>
+      <Cells />
       <SmoothScroll />
+      <Sheen />
       <Side repositories={repositories} current={id} />
       <main>
         {!id ? <Start repositories={repositories} problem={problem} sending={sending} onScan={(address) => void start(address)} />

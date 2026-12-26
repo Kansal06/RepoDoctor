@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = ROOT / "frontend"
 LICENSES = {
-    "Geist": "node_modules/@fontsource-variable/geist/LICENSE", "JetBrains Mono": "node_modules/@fontsource/jetbrains-mono/LICENSE",
+    "Instrument Sans": "node_modules/@fontsource-variable/instrument-sans/LICENSE", "JetBrains Mono": "node_modules/@fontsource/jetbrains-mono/LICENSE",
     "Lucide": "src/icons.LICENSE", "React": "node_modules/react/LICENSE",
     "GSAP": "node_modules/gsap/README.md", "Lenis": "node_modules/lenis/LICENSE", "Three.js": "node_modules/three/LICENSE",
     "Vanta": "node_modules/vanta/LICENSE.md",

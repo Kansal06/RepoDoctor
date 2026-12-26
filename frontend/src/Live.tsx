@@ -1,3 +1,4 @@
+import { Dish } from "./Dish";
 import { useEffect, useRef } from "react";
 import type { Check, Scan } from "./api";
 import type { IconName } from "./icons";
@@ -239,8 +240,7 @@ export function Live({ scan, offline, error, onCancel, onOpen }: {
             </svg>
             <div className="dots" aria-hidden />
             <div className="hub">
-              <i className="r3" /><i className="r2" /><i className="sweep" />
-              <div className="core"><Icon name={over ? "docs" : "folder"} /></div>
+              <Dish states={nodes} />
             </div>
             {/* At the end a bare 0 would hide what was not checked. The heading says it in full. */}
             {(over ? sum > 0 : scan.state === "running") && (

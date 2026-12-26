@@ -42,6 +42,28 @@ export function SmoothScroll() {
   return null;
 }
 
+/** The light on the edge of a glass card follows the pointer. */
+export function Sheen() {
+  const motion = useMotion();
+  useEffect(() => {
+    if (motion !== "full") return;
+    let frame = 0;
+    const move = (event: PointerEvent) => {
+      const card = (event.target as Element).closest?.<HTMLElement>(".card, .side");
+      if (!card || frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        const box = card.getBoundingClientRect();
+        card.style.setProperty("--mx", `${event.clientX - box.left}px`);
+        card.style.setProperty("--my", `${event.clientY - box.top}px`);
+      });
+    };
+    window.addEventListener("pointermove", move, { passive: true });
+    return () => { window.removeEventListener("pointermove", move); cancelAnimationFrame(frame); };
+  }, [motion]);
+  return null;
+}
+
 export const toTop = () => (lenis ? lenis.scrollTo(0, { immediate: true, force: true }) : window.scrollTo(0, 0));
 export function scrollToPart(target: HTMLElement) {
   gsap.getTweensOf(target).forEach((t) => t.progress(1)); // a part that is still coming up is not at its place

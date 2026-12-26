@@ -3,6 +3,7 @@ import type { IconName } from "./icons";
 import { useRef } from "react";
 import { number, plural } from "./lib";
 import { CountUp, gsap, useMove } from "./motion";
+import { Tube } from "./Tube";
 import { Icon, Link, Pill, SEVERITIES, SEVERITY, show, Tile, type Tone } from "./ui";
 
 export const POINTS: Record<string, { name: string; icon: IconName; next: string; how: string }> = {
@@ -49,30 +50,22 @@ export function advice(score: Total): { title: string; text: string } | null {
   };
 }
 
-const ROUND = 2 * Math.PI * 46;
-
 export function Ring({ scan, score }: { scan: Scan; score: Total }) {
-  const counts: Counts = scan.severities, circle = { cx: 52.5, cy: 52.5, r: 46 };
+  const counts: Counts = scan.severities;
   const gain = score.after - score.total, box = useRef<HTMLDivElement>(null);
   useMove(box, () => {
     gsap.timeline()
-      .from(".mine", { strokeDasharray: `0 ${ROUND}`, duration: 1.3, ease: "power2.out" })
-      .fromTo(".more", { opacity: 0 }, { opacity: 0.45, duration: 0.5, clearProps: "opacity" })
-      .from(".gain", { y: 8, opacity: 0, duration: 0.4, ease: "back.out(2)", clearProps: "all" }, "<")
+      .from(".gain", { y: 8, opacity: 0, duration: 0.4, ease: "back.out(2)", clearProps: "all" }, 1)
       .from(".legend li", { x: 14, opacity: 0, duration: 0.35, stagger: 0.06, clearProps: "all" }, 0.3);
   }, [scan.id]);
   return (
     <div className="ring" ref={box}>
-      <div><div className="donut score">
-        <svg viewBox="0 0 105 105" aria-hidden>
-          <circle {...circle} style={{ stroke: "var(--none-2)" }} />
-          {gain > 0 && <circle {...circle} className="more" strokeDasharray={`${(score.after / 100) * ROUND} ${ROUND}`} style={{ stroke: "var(--good)" }} />}
-          <circle {...circle} className="mine" strokeLinecap="round" strokeDasharray={`${(score.total / 100) * ROUND} ${ROUND}`} style={{ stroke: `var(--${band(score.total).tone})` }} />
-        </svg>
-        <p><b><CountUp value={score.total} /></b>out of 100</p>
+      <Tube points={score.total} after={score.after} tone={band(score.total).tone} />
+      <div>
+        <p className="total"><b><CountUp value={score.total} /></b>out of 100</p>
+        {gain > 0 && <p className="gain" title={`The score if you fix everything in ${POINTS[score.focus]!.name}`}><i />{score.after} possible</p>}
+        <Legend scan={scan} counts={counts} />
       </div>
-      {gain > 0 && <p className="gain" title={`The score if you fix everything in ${POINTS[score.focus]!.name}`}><Icon name="arrow" />{score.after} possible</p>}</div>
-      <Legend scan={scan} counts={counts} />
     </div>
   );
 }
