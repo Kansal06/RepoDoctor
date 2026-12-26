@@ -78,7 +78,8 @@ export function Lens() {
 
   function follow(event: PointerEvent) {
     const box = sheet.current!.getBoundingClientRect();
-    const y = Math.max(60, Math.min(box.height - 60, event.clientY - box.top));
+    const lift = event.pointerType === "touch" && event.type === "pointermove" ? 64 : 0; // a finger must not cover the glass
+    const y = Math.max(60, Math.min(box.height - 60, event.clientY - box.top - lift));
     setMine(true);
     move(Math.max(40, Math.min(box.width - 60, event.clientX - box.left)), y, 0.35);
     const near = FOUND.findIndex((f) => Math.abs(yOf(f.line) - y) < ROW * 2);
