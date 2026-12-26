@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { addressOf, api, ApiError, errorText, NOT_RESPONDING, startScan, type Repository, type Scan } from "./api";
 import { go, isActive, useQuery } from "./lib";
+import { Cells } from "./Cells";
 import { Live } from "./Live";
+import { Sheen, SmoothScroll, toTop } from "./motion";
 import { Report } from "./Report";
 import { Side } from "./Side";
 import { Start } from "./Start";
@@ -55,7 +57,7 @@ export function App() {
       if (inAddress() !== from) return;
       setScan(next);
       go({ scan: next.id });
-      window.scrollTo(0, 0);
+      toTop();
     } catch (error) {
       if (inAddress() === from) setProblem(errorText(error));
     } finally {
@@ -66,6 +68,9 @@ export function App() {
 
   return (
     <>
+      <Cells />
+      <SmoothScroll />
+      <Sheen />
       <Side repositories={repositories} current={id} />
       <main>
         {!id ? <Start repositories={repositories} problem={problem} sending={sending} onScan={(address) => void start(address)} />
@@ -115,7 +120,7 @@ function ScanPage(props: {
     return <Live scan={scan} offline={props.offline} error={error} onCancel={() => void cancel()} onOpen={() => {
       setWatching(false);
       show("title");
-      window.scrollTo(0, 0);
+      toTop();
     }} />;
   }
   return <Report scan={scan} problem={props.problem} sending={props.sending} onScan={props.onScan} />;

@@ -9,8 +9,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = ROOT / "frontend"
 LICENSES = {
-    "Geist": "node_modules/@fontsource-variable/geist/LICENSE", "JetBrains Mono": "node_modules/@fontsource/jetbrains-mono/LICENSE",
+    "Instrument Sans": "node_modules/@fontsource-variable/instrument-sans/LICENSE", "JetBrains Mono": "node_modules/@fontsource/jetbrains-mono/LICENSE",
     "Lucide": "src/icons.LICENSE", "React": "node_modules/react/LICENSE",
+    "GSAP": "node_modules/gsap/README.md", "Lenis": "node_modules/lenis/LICENSE", "Three.js": "node_modules/three/LICENSE",
+    "Vanta": "node_modules/vanta/LICENSE.md",
 }
 
 
@@ -25,7 +27,7 @@ def files() -> dict[str, Path]:
     page = {p.relative_to(PAGE / "dist").as_posix(): p for p in (PAGE / "dist").rglob("*") if p.is_file()}
     # Vite copies everything from public/, also a private file that Git ignores.
     known = {"index.html", *(p.removeprefix("frontend/public/") for p in committed("frontend/public"))}
-    if strange := [p for p in page if p not in known and not re.fullmatch(r"assets/[\w-]+\.(js|css|woff2?)", p)]:
+    if strange := [p for p in page if p not in known and not re.fullmatch(r"assets/[\w.-]+\.(js|css|woff2?)", p)]:
         raise SystemExit(f"Not committed, so it must not go into the ZIP: {', '.join(strange)}")
     found |= {f"app/frontend/dist/{name}": p for name, p in page.items()}
     found |= {f"app/licenses/{name}.txt": PAGE / p for name, p in LICENSES.items()}

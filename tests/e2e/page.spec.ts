@@ -1297,3 +1297,26 @@ test('reduced motion allows pulses but no animated transforms or smooth scrollin
   await expect(code(page)).toBeVisible()
   await still()
 })
+
+test('the Animations switch starts and stops the moving cells, and is remembered', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const problems: string[] = []
+  page.on('console', m => { if (['error', 'warning'].includes(m.type()) && /background|Content Security/.test(m.text())) problems.push(m.text()) })
+  await install(page, {})
+  await page.goto('/')
+  const animations = page.getByRole('switch', { name: 'Animations' })
+  // The strip between the menu and the page shows only the cells.
+  const picture = async () => (await page.screenshot({ clip: { x: 264, y: 0, width: 28, height: 700 } })).toString('base64')
+  const moves = async () => { const before = await picture(); await page.waitForTimeout(700); return before !== await picture() }
+  await expect(animations).not.toBeChecked()
+  await expect(page.locator('.cells canvas')).toHaveCount(1)
+  await expect.poll(moves).toBe(false)
+  await animations.click()
+  await expect.poll(moves).toBe(true)
+  await page.reload()
+  await expect(animations).toBeChecked()
+  await expect.poll(moves).toBe(true)
+  await animations.click()
+  await expect.poll(moves).toBe(false)
+  expect(problems).toEqual([])
+})

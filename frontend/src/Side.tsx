@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Repository } from "./api";
 import type { IconName } from "./icons";
-import { isActive, number, plural, setTheme, useTheme } from "./lib";
+import { isActive, number, plural, setMotion, setTheme, useMotion, useTheme } from "./lib";
 import { Badge, band } from "./Score";
 import { Icon, Link, listGap, listNothing, serious, SEVERITY, Tile, total, worst, type Tone } from "./ui";
 
@@ -24,7 +24,7 @@ export function Side({ repositories, current }: { repositories: Repository[] | n
   const [open, setOpen] = useState(false);
   const side = useRef<HTMLElement>(null);
   const menu = useRef<HTMLButtonElement>(null);
-  const theme = useTheme();
+  const theme = useTheme(), motion = useMotion();
 
   function close() {
     setOpen(false);
@@ -38,6 +38,15 @@ export function Side({ repositories, current }: { repositories: Repository[] | n
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
   }, [open]);
+
+  // The glass behind the open repository slides to the next one.
+  const list = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    const on = list.current?.querySelector<HTMLElement>("[aria-current]")?.parentElement, here = list.current?.querySelector<HTMLElement>(".here");
+    if (!here) return;
+    here.style.opacity = on ? "1" : "0";
+    if (on) { here.style.transform = `translateY(${on.offsetTop}px)`; here.style.height = `${on.offsetHeight}px`; }
+  }, [current, repositories]);
 
   const onGo = open ? close : undefined;
   return (
@@ -58,7 +67,8 @@ export function Side({ repositories, current }: { repositories: Repository[] | n
         {!!repositories?.length && (
           <>
             <h2>Your repositories</h2>
-            <ul className="repos">
+            <ul className="repos" ref={list}>
+              <li className="here" aria-hidden />
               {repositories.map((r) => {
                 const [icon, tone, text] = look(r.scan);
                 return (
@@ -81,6 +91,9 @@ export function Side({ repositories, current }: { repositories: Repository[] | n
             </ul>
           </>
         )}
+        <button type="button" role="switch" aria-checked={motion === "full"} className="switch" onClick={() => setMotion(motion === "full" ? "less" : "full")}>
+          <Icon name="pulse" className="s" />Animations<i />
+        </button>
         <div className="theme" role="group" aria-label="Colours">
           <button type="button" aria-pressed={theme === "light"} onClick={() => setTheme("light")}><Icon name="sun" className="s" />Light</button>
           <button type="button" aria-pressed={theme === "dark"} onClick={() => setTheme("dark")}><Icon name="moon" className="s" />Dark</button>
