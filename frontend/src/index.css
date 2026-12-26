@@ -399,6 +399,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; -webkit-tap-highl
   .legend a, .see, .why p > a { min-height: 44px; } .see, .why p > a { display: inline-flex; align-items: center; }
   .btn:active, .areas button:active, .repos a:active, .fix a:active, .items a:active, .points summary:active { background-color: var(--sunk); } .btn.main:active { background: var(--brand); filter: brightness(.88); }
 }
+:root[data-glass="plain"] :is(.card, .side, .bar, dialog) { -webkit-backdrop-filter: none; backdrop-filter: none; } :root[data-glass="plain"] :is(.bar, dialog) { background: var(--card); }
 @supports not (backdrop-filter: blur(1px)) { :root { --glass: var(--card); } }
 @media (prefers-reduced-transparency: reduce) { :root { --glass: var(--card) !important; } }
 

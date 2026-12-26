@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useMotion, useTheme } from "./lib";
+import { slow, useMotion, useTheme } from "./lib";
 
 // The cell and the liquid around it, in the colours of index.css.
 const COLOURS = { light: [0x000000, 0xff7d55], dark: [0x0c1613, 0x2a6f5c] } as const;
@@ -28,9 +28,9 @@ export function Cells() {
       if (motion !== "full") {
         cancelAnimationFrame(effect.req); // one picture
         window.addEventListener("resize", redraw); // a new size, such as a turned phone, clears it
-      } else if (matchMedia("(pointer: coarse)").matches) {
+      } else if (slow || matchMedia("(pointer: coarse)").matches) {
         cancelAnimationFrame(effect.req);
-        timer = setInterval(draw, 50); // slow cells look the same at 20 pictures a second, and a phone stays cool
+        timer = setInterval(draw, 50); // slow cells look the same at 20 pictures a second, and a phone or a slow computer stays cool
       }
     }
     start().catch((e) => console.warn("The moving background is not available", e));
